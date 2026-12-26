@@ -6,22 +6,27 @@ import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdes
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
 import { CalendarClock, Compass, Gamepad2, Library as LibraryIcon, Settings as SettingsIcon, Trophy } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api } from './api.js'
 import { useAuth } from './auth.jsx'
+import { ErrorBoundary, lazyPage } from './components/ErrorBoundary.jsx'
 import { RequireUser } from './components/RequireUser.jsx'
-import { ErrorBanner } from './components/status.jsx'
+import { ErrorBanner, Loading } from './components/status.jsx'
 import { loginPath } from './format.js'
 import { useAction } from './hooks.js'
-import { Login, Register } from './pages/Account.jsx'
 import { Discover } from './pages/Discover.jsx'
-import { Game } from './pages/Game.jsx'
-import { Library } from './pages/Library.jsx'
 import { NotFound } from './pages/NotFound.jsx'
-import { Settings } from './pages/Settings.jsx'
-import { TopRated } from './pages/TopRated.jsx'
-import { Upcoming } from './pages/Upcoming.jsx'
+
+// Discover is the front page, so it ships with the app. The others load when first opened.
+const account = () => import('./pages/Account.jsx')
+const Login = lazyPage(account, 'Login')
+const Register = lazyPage(account, 'Register')
+const Game = lazyPage(() => import('./pages/Game.jsx'), 'Game')
+const Library = lazyPage(() => import('./pages/Library.jsx'), 'Library')
+const Settings = lazyPage(() => import('./pages/Settings.jsx'), 'Settings')
+const TopRated = lazyPage(() => import('./pages/TopRated.jsx'), 'TopRated')
+const Upcoming = lazyPage(() => import('./pages/Upcoming.jsx'), 'Upcoming')
 
 // Lets the design system's links navigate without reloading the page.
 function RouterLink({ href, ...props }) {
@@ -93,14 +98,21 @@ function useFocusOnNavigation(pathname) {
   }, [pathname])
 }
 
+// Its effect runs only once the page beside it has loaded, so there is a heading to focus.
+function Arrived({ pathname, onArrive }) {
+  useEffect(() => onArrive(pathname), [pathname, onArrive])
+  return null
+}
+
 export default function App() {
   const { pathname } = useLocation()
-  useFocusOnNavigation(pathname)
+  const [arrived, setArrived] = useState(pathname)
+  useFocusOnNavigation(arrived)
 
   const item = (path, label, icon) => (
     <SideNavItem label={label} icon={icon} href={path} isSelected={pathname === path} />
   )
-  const account = (title, Component) => (
+  const forUser = (title, Component) => (
     <RequireUser title={title}>{(user) => <Component user={user} />}</RequireUser>
   )
 
@@ -122,17 +134,24 @@ export default function App() {
   return (
     <LinkProvider component={RouterLink}>
       <AppShell sideNav={sideNav}>
-        <Routes>
-          <Route path="/" element={<Discover />} />
-          <Route path="/upcoming" element={<Upcoming />} />
-          <Route path="/top" element={<TopRated />} />
-          <Route path="/library" element={account('Your library', Library)} />
-          <Route path="/settings" element={account('Settings', Settings)} />
-          <Route path="/games/:id" element={<Game />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        {/* The key gives each page a fresh boundary: it shows the loading state rather than
+            leaving the old page up, and an error does not follow to the next page. */}
+        <Suspense key={pathname} fallback={<Loading />}>
+          <ErrorBoundary>
+            <Routes>
+              <Route path="/" element={<Discover />} />
+              <Route path="/upcoming" element={<Upcoming />} />
+              <Route path="/top" element={<TopRated />} />
+              <Route path="/library" element={forUser('Your library', Library)} />
+              <Route path="/settings" element={forUser('Settings', Settings)} />
+              <Route path="/games/:id" element={<Game />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </ErrorBoundary>
+          <Arrived pathname={pathname} onArrive={setArrived} />
+        </Suspense>
       </AppShell>
     </LinkProvider>
   )

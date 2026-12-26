@@ -5,7 +5,12 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react()],
   // The Content-Security-Policy only allows files from this origin, so no data: URLs.
-  build: { assetsInlineLimit: 0 },
+  build: {
+    assetsInlineLimit: 0,
+    // Splitting by page leaves the library that the front page needs in dozens of small files.
+    // Keep those together: fewer requests, and it compresses better.
+    rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'vendor', test: /node_modules/, tags: ['$initial'] }] } } },
+  },
   server: {
     proxy: {
       // Keep the Host header: the API compares it with Origin.

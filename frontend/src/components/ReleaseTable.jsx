@@ -5,7 +5,7 @@ import { Link } from '@astryxdesign/core/Link'
 import { proportional, Table } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
-import { formatDate } from '../format.js'
+import { formatReleaseDate } from '../format.js'
 import { Loaded } from './status.jsx'
 
 // Rows per page of /search and /upcoming.
@@ -48,7 +48,7 @@ export function ReleaseTable({ state, page, onPage, undated, empty }) {
             columns={[
               gameColumn,
               { key: 'platform', header: 'Platform' },
-              { key: 'release_date', header: 'Release date', renderCell: (r) => <Text hasTabularNumbers>{r.release_date ? formatDate(r.release_date) : undated}</Text> },
+              { key: 'release_date', header: 'Release date', renderCell: (r) => <Text hasTabularNumbers>{r.release_date ? formatReleaseDate(r.release_date) : undated}</Text> },
             ]} />
         )}
       </Loaded>
