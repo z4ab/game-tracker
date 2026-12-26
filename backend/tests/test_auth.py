@@ -365,15 +365,115 @@ def test_failed_logins_are_limited_per_name_and_address(visit, db):
     assert login(attacker).status_code == 429
     assert login(visit("198.51.100.8")).status_code == 200
     assert login(attacker, "bob", "wrong password").status_code == 401
-    assert attempts(db) == 7  # refused and successful attempts are not kept (1 is the registration)
+    # Refused and successful attempts are not kept as failures (1 is the registration).
+    assert query(db, "SELECT COUNT(*) AS n FROM auth_attempt WHERE kind <> 'check'")[0]["n"] == 7
     age_attempts(db, 16)
     assert login(attacker).status_code == 200
 
 
-def test_successful_logins_are_not_limited(visit):
+def test_successful_logins_do_not_count_as_failures(visit):
     register(visit())
     client = visit()
     assert [login(client).status_code for _ in range(8)] == [200] * 8
+
+
+def test_every_login_counts_towards_a_high_limit_per_address(visit, db):
+    register(visit())
+    client = visit("198.51.100.7")
+    assert [login(client).status_code for _ in range(60)] == [200] * 60
+    refused = login(client)
+    assert refused.status_code == 429 and "Try again" in refused.json()["detail"]
+    assert 0 < int(refused.headers["retry-after"]) <= 15 * 60 + 1
+    assert login(client, "nobody", "wrong password").status_code == 429
+    assert login(visit("198.51.100.8")).status_code == 200
+    age_attempts(db, 16)
+    assert login(client).status_code == 200
+
+
+def test_password_changes_and_deletions_count_towards_it(visit, monkeypatch):
+    monkeypatch.setitem(security.LIMITS, "check", (None, 3, 15 * 60))
+    client = visit("198.51.100.7")
+    register(client)
+    assert login(client).status_code == 200
+    assert change(client, new=PASSWORD).status_code == 204
+    assert change(client, new=PASSWORD).status_code == 204
+    assert change(client).status_code == 429
+    assert client.request("DELETE", "/api/me", json={"password": PASSWORD}).status_code == 429
+    assert login(client).status_code == 429
+
+
+def test_simultaneous_logins_cannot_pass_the_high_limit(visit, monkeypatch):
+    monkeypatch.setitem(security.LIMITS, "check", (None, 5, 15 * 60))
+    register(visit())
+    clients = [visit("198.51.100.7") for _ in range(12)]
+    statuses = [r.status_code for r in race(*[lambda c=c: login(c) for c in clients])]
+    assert set(statuses) <= {200, 429} and statuses.count(200) <= 5
+
+
+# How many sessions are kept
+
+def sessions(db):
+    return query(db, "SELECT COUNT(*) AS n FROM user_session")[0]["n"]
+
+
+def signed_in(clients):
+    return [whoami(client) is not None for client in clients]
+
+
+def test_the_oldest_sessions_end_after_20(visit, db):
+    clients = [visit() for _ in range(23)]
+    register(clients[0])
+    for client in clients[1:]:
+        assert login(client).status_code == 200
+    assert sessions(db) == 20
+    assert signed_in(clients) == [False] * 3 + [True] * 20
+    # Another account's are its own.
+    register(visit(), "bob")
+    assert sessions(db) == 21
+
+
+def test_simultaneous_logins_leave_20_sessions(visit, db):
+    register(visit())
+    for _ in range(18):
+        login(visit())
+    for round_number in range(3):
+        # One address each: more than 5 at once from one would meet the limit on failures.
+        clients = [visit(f"198.51.{round_number}.{n}") for n in range(8)]
+        assert [r.status_code for r in race(*[lambda c=c: login(c) for c in clients])] == [200] * 8
+        assert sessions(db) == 20
+        assert signed_in(clients) == [True] * 8
+
+
+def enter_demo(client):
+    return client.post("/api/auth/demo")
+
+
+def test_demo_visitors_only_push_out_sessions_from_their_own_address(visit, make, db):
+    demo_user(make)
+    other = visit("198.51.100.8")
+    enter_demo(other)
+    mine = [visit("198.51.100.7") for _ in range(23)]
+    for client in mine:
+        assert enter_demo(client).status_code == 200
+    assert signed_in(mine) == [False] * 3 + [True] * 20
+    assert whoami(other) is not None and sessions(db) == 21
+
+
+def test_simultaneous_demo_logins_leave_20_sessions_per_address(visit, make, db):
+    demo_user(make)
+    for _ in range(18):
+        enter_demo(visit("198.51.100.7"))
+    clients = [visit("198.51.100.7") for _ in range(8)]
+    assert [r.status_code for r in race(*[lambda c=c: enter_demo(c) for c in clients])] == [200] * 8
+    assert sessions(db) == 20 and signed_in(clients) == [True] * 8
+
+
+def test_demo_sessions_last_a_day(visit, make, db):
+    demo_user(make)
+    header = enter_demo(visit()).headers["set-cookie"]
+    assert f"max-age={86400}" in header.lower()
+    row = query(db, "SELECT TIMESTAMPDIFF(HOUR, created_at, expires_at) AS hours FROM user_session")[0]
+    assert row["hours"] == 24
 
 
 def test_failed_logins_are_limited_per_address(visit):
