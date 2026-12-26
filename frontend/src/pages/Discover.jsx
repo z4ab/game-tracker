@@ -37,8 +37,13 @@ export function Discover() {
     update({ q: draft.q, platform: draft.platform, genre: draft.genre, page: null })
   }
 
+  // Says why the rows are in this order. It follows the searched text, not the draft.
+  const order = q.trim()
+    ? 'Best title matches first, then the most owned on Steam.'
+    : 'Most owned on Steam first. Search by title, platform or genre.'
+
   return (
-    <Page title="Discover" description="Search every release by title, platform and genre.">
+    <Page title="Discover" description={order}>
       <form role="search" onSubmit={search}>
         <HStack gap={3} align="end" wrap="wrap">
           <TextInput label="Title" isLabelHidden placeholder="Search titles" startIcon="search" value={draft.q}
