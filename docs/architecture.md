@@ -111,13 +111,15 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 | `GET /me/platforms`, `PUT /me/platforms` `{platform_ids}` | user | `{platform_ids: [..]}` |
 | `GET /me/upcoming?page=` | user | `Page<Release>` on the user's platforms, minus games in their library |
 | `GET /me/library` | user | `[{game_id, title, status, hours_played, added_at}]`, newest first |
-| `POST /me/library` `{game_id, status, hours_played}` | user | 201; 409 if already there |
+| `POST /me/library` `{game_id, status, hours_played}` | user | 201; 409 if already there or the library is full |
 | `PUT /me/library/{game_id}` `{status, hours_played, expected_status, expected_hours_played}` | user | 204. 409 if the row no longer has the expected values |
 | `DELETE /me/library/{game_id}` | user | 204 |
 | `GET /me/games/{game_id}` | user | `{entry: {status, hours_played, added_at}\|null, review: {score, body, created_at}\|null}` |
-| `PUT /me/reviews/{game_id}` `{score\|null, body\|null}` | user | 204 |
+| `PUT /me/reviews/{game_id}` `{score\|null, body\|null}` | user | 204; 409 for a new review at the limit |
 | `DELETE /me/reviews/{game_id}` | user | 204 |
 
 Rules: usernames match `^[A-Za-z0-9_]{3,30}$` and are unique ignoring case. Passwords are 8 to 128 characters. Status is `backlog`, `playing` or `completed`. Hours are 0 to 999999.9 in steps of 0.1. A review needs a score (1 to 10), text (up to 2000 characters), or both.
+
+A library holds at most 5,000 games (200 for the demo account) and a user has at most 5,000 reviews; replacing a review still works at the limit. These also hold for simultaneous requests.
 
 The demo account can edit its library and platforms. It gets 403 with a clear message for writing or deleting reviews, changing the password and deleting the account, because visitors share it.

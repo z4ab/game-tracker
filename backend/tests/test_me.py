@@ -4,6 +4,7 @@ import re
 import pytest
 
 from app.main import create_app
+from app.routers import me
 from conftest import browser
 from test_auth import PASSWORD, demo_user, login, query, race, register, whoami
 
@@ -345,3 +346,87 @@ def test_account_deletion_password_checks_are_limited(alice):
                 for _ in range(6)]
     assert statuses == [422] * 5 + [429]
     assert alice.request("DELETE", "/api/me", json={"password": PASSWORD}).status_code == 429
+
+
+# Limits on how much one account can hold
+
+def many_games(db, count):
+    """Adds games 100, 101, ... and returns their ids."""
+    ids = list(range(100, 100 + count))
+    with db.cursor() as cur:
+        cur.executemany("INSERT INTO game (game_id, title) VALUES (%s, %s)", [(i, f"Game {i}") for i in ids])
+    return ids
+
+
+def fill(db, table, user_id, game_ids):
+    column, value = ("status", "backlog") if table == "library_entry" else ("score", 5)
+    extra, now = (", created_at", ", NOW()") if table == "review" else ("", "")
+    with db.cursor() as cur:
+        cur.executemany(f"INSERT INTO {table} (user_id, game_id, {column}{extra}) VALUES (%s, %s, %s{now})",
+                        [(user_id, game_id, value) for game_id in game_ids])
+
+
+def rows_of(db, table):
+    return query(db, f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
+
+
+def test_the_library_holds_5000_games(alice, db):
+    games = many_games(db, 5001)
+    fill(db, "library_entry", whoami(alice)["user_id"], games[:4999])
+    assert add(alice, games[4999]).status_code == 201
+    full = add(alice, games[5000])
+    assert (full.status_code, full.json()) == (
+        409, {"detail": "Your library is full (5,000 games). Remove one to add another."})
+    assert rows_of(db, "library_entry") == 5000
+    # Full does not hide the other answers, or stop changes to what is there.
+    assert add(alice, games[0]).json()["detail"] == "Game is already in this library"
+    assert add(alice, 999999).status_code == 404
+    assert update(alice, games[4999], status="completed").status_code == 204
+    assert alice.delete(f"/api/me/library/{games[0]}").status_code == 204
+    assert add(alice, games[5000]).status_code == 201
+
+
+def test_the_demo_library_holds_200_games(demo, db):
+    games = many_games(db, 201)
+    fill(db, "library_entry", whoami(demo)["user_id"], games[:199])
+    assert add(demo, games[199]).status_code == 201
+    full = add(demo, games[200])
+    assert full.status_code == 409 and "demo library is full (200 games)" in full.json()["detail"]
+    assert rows_of(db, "library_entry") == 200
+
+
+@pytest.mark.parametrize("account", ["alice", "demo"])
+def test_simultaneous_adds_cannot_pass_the_limit(request, account, db, monkeypatch):
+    client = request.getfixturevalue(account)
+    monkeypatch.setattr(me, "MAX_LIBRARY", 4)
+    monkeypatch.setattr(me, "MAX_DEMO_LIBRARY", 4)
+    for round_number in range(3):
+        query(db, "DELETE FROM library_entry")
+        games = many_games(db, 12) if round_number == 0 else games
+        results = race(*[lambda g=g: add(client, g) for g in games])
+        assert sorted(r.status_code for r in results) == [201] * 4 + [409] * 8
+        assert rows_of(db, "library_entry") == 4
+
+
+def test_an_account_holds_5000_reviews(alice, db):
+    games = many_games(db, 5001)
+    fill(db, "review", whoami(alice)["user_id"], games[:4999])
+    assert review(alice, games[4999], score=5).status_code == 204
+    full = review(alice, games[5000], score=5)
+    assert (full.status_code, full.json()) == (
+        409, {"detail": "You have reached the limit of 5,000 reviews. Delete one to write another."})
+    assert rows_of(db, "review") == 5000
+    # Replacing one is not another one.
+    assert review(alice, games[0], score=9, body="changed").status_code == 204
+    assert alice.delete(f"/api/me/reviews/{games[0]}").status_code == 204
+    assert review(alice, games[5000], score=5).status_code == 204
+
+
+def test_simultaneous_reviews_cannot_pass_the_limit(alice, db, monkeypatch):
+    monkeypatch.setattr(me, "MAX_REVIEWS", 4)
+    games = many_games(db, 12)
+    for _ in range(3):
+        query(db, "DELETE FROM review")
+        results = race(*[lambda g=g: review(alice, g, score=5) for g in games])
+        assert sorted(r.status_code for r in results) == [204] * 4 + [409] * 8
+        assert rows_of(db, "review") == 4

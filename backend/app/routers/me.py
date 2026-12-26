@@ -15,6 +15,11 @@ User = Annotated[dict, Depends(security.require_user)]
 
 REVIEW_BODY_MAX = 2000  # review.body is VARCHAR(2000)
 NOT_IN_LIBRARY = "Game is not in this library"
+# GET /library returns everything at once, so an unlimited one could exhaust the API's memory.
+# The demo's is smaller because anyone at all can fill it.
+MAX_LIBRARY = 5000
+MAX_DEMO_LIBRARY = 200
+MAX_REVIEWS = 5000
 
 Status = Literal["backlog", "playing", "completed"]
 # Decimal, not float, so that expected_hours_played compares exactly with the DECIMAL column.
@@ -24,6 +29,17 @@ Hours = Annotated[Decimal, Field(ge=0, le=Decimal("999999.9"), decimal_places=1,
 def require_game(game_id):
     if db.fetch_one("SELECT 1 FROM game WHERE game_id = %s", (game_id,)) is None:
         raise HTTPException(404, "Game not found")
+
+
+def lock_user(cur, user_id):
+    """Holds the user's row until the transaction ends. Writes that must count first take it,
+    so that simultaneous ones, in any worker, cannot both take the last place."""
+    cur.execute("SELECT 1 FROM app_user WHERE user_id = %s FOR UPDATE", (user_id,))
+
+
+def count_rows(cur, table, user_id):
+    cur.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE user_id = %s", (user_id,))
+    return cur.fetchone()["n"]
 
 
 class AccountDeletion(BaseModel):
@@ -66,7 +82,7 @@ def set_platforms(body: Platforms, user: User):
     ids = sorted(set(body.platform_ids))
     with db.transaction() as cur:
         # One replacement at a time per user, or two could mix or deadlock.
-        cur.execute("SELECT 1 FROM app_user WHERE user_id = %s FOR UPDATE", (user["user_id"],))
+        lock_user(cur, user["user_id"])
         if ids:
             cur.execute(f"SELECT platform_id FROM platform WHERE platform_id IN ({', '.join(['%s'] * len(ids))})",
                         ids)
@@ -124,10 +140,18 @@ def get_library(user: User):
 @router.post("/library", status_code=201)
 def add_to_library(body: NewEntry, user: User):
     try:
-        with db.cursor() as cur:
+        with db.transaction() as cur:
+            lock_user(cur, user["user_id"])
             cur.execute("""
                 INSERT INTO library_entry (user_id, game_id, status, hours_played)
                 VALUES (%s, %s, %s, %s)""", (user["user_id"], body.game_id, body.status, body.hours_played))
+            # Counted after the insert, so that a game already there is reported as that.
+            # Raising rolls the insert back.
+            limit = MAX_DEMO_LIBRARY if user["is_demo"] else MAX_LIBRARY
+            if count_rows(cur, "library_entry", user["user_id"]) > limit:
+                raise HTTPException(409, f"The shared demo library is full ({limit:,} games). Remove one to add "
+                                         "another, or create your own account." if user["is_demo"] else
+                                         f"Your library is full ({limit:,} games). Remove one to add another.")
     except (pymysql.IntegrityError, pymysql.DataError) as err:
         # 1062: already there. 1452: no such game. 1264: an id too large for INT, so also unknown.
         if err.args[0] == 1062:
@@ -207,7 +231,13 @@ def save_review(game_id: int, body: Review, user: User):
     if body.score is None and body.body is None:
         raise HTTPException(422, "A review needs a score, text, or both")
     require_game(game_id)
-    with db.cursor() as cur:
+    with db.transaction() as cur:
+        lock_user(cur, user["user_id"])
+        # Replacing a review adds nothing, so it stays possible at the limit.
+        cur.execute("SELECT 1 FROM review WHERE user_id = %s AND game_id = %s", (user["user_id"], game_id))
+        if cur.fetchone() is None and count_rows(cur, "review", user["user_id"]) >= MAX_REVIEWS:
+            raise HTTPException(409, f"You have reached the limit of {MAX_REVIEWS:,} reviews. "
+                                     "Delete one to write another.")
         cur.execute("""
             INSERT INTO review (user_id, game_id, score, body, created_at)
             VALUES (%s, %s, %s, %s, NOW()) AS new
