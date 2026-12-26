@@ -4,6 +4,13 @@ import { BrowserRouter } from 'react-router'
 import { vi } from 'vitest'
 import App from '../App.jsx'
 import { AuthProvider } from '../auth.jsx'
+// The app loads these when first opened. Compiling them here keeps that time out of the
+// first test to open one. TopRated is left out: chunk.test.jsx makes it fail to load.
+import '../pages/Account.jsx'
+import '../pages/Game.jsx'
+import '../pages/Library.jsx'
+import '../pages/Settings.jsx'
+import '../pages/Upcoming.jsx'
 
 export const alice = { user_id: 1, username: 'alice', is_demo: false }
 export const demoUser = { user_id: 2, username: 'demo', is_demo: true }
