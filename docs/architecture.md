@@ -83,7 +83,7 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 
 **Access.** *user* endpoints answer 401 without a valid session. Unsafe methods need a matching `Origin` (or no `Origin` and no cookie), otherwise 403. Rate-limited requests get 429 with `Retry-After`.
 
-`User` = `{user_id, username, is_demo}`. `Release` = `{game_id, title, platform_id, platform, release_date|null}`. `Page<T>` = `{results: T[], has_next}`; `page` starts at 1.
+`User` = `{user_id, username, is_demo}`. `Release` = `{game_id, title, platform_id, platform, release_date|null}`. `Page<T>` = `{results: T[], has_next}`; `page` starts at 1 and stops at 200 (422 above that; `has_next` is false on page 200), because deep pages are slow.
 
 | Method and path | Who | Result |
 |---|---|---|
@@ -94,7 +94,7 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 | `GET /games?q=&limit=` | anyone | picker: `[{game_id, title, year\|null}]`, best matches first |
 | `GET /search?q=&platform=&genre=&page=` | anyone | `Page<Release>`, 50 per page. With `q`: exact title, then prefix, then contains |
 | `GET /upcoming?page=` | anyone | `Page<Release>`, 50 per page, undated last |
-| `GET /genres/{genre_id}/top?min_ratings=` | anyone | up to 10 `{game_id, title, average_rating, rating_count}` |
+| `GET /genres/{genre_id}/top?min_ratings=` | anyone | up to 10 `{game_id, title, average_rating, rating_count}`. `min_ratings` defaults to 3. An unknown genre gives `[]` |
 | `GET /games/{game_id}` | anyone | `{game_id, title, year, steam_app_id, platforms:[{platform_id,name,release_date}], genres:[{genre_id,name}], developers:[name], publishers:[name], average_rating\|null, rating_count, review_count}` |
 | `GET /games/{game_id}/reviews?page=` | anyone | `Page<{user_id, username, is_sample, score\|null, body\|null, created_at}>`, 20 per page, newest first |
 | `GET /auth/me` | anyone | `{user: User\|null}` |
