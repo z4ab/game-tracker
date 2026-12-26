@@ -109,7 +109,7 @@ def login(body: Login, request: Request, response: Response):
                 raise HTTPException(401, WRONG_LOGIN)
         elif new_hash:
             cur.execute("UPDATE app_user SET password_hash = %s WHERE user_id = %s", (new_hash, row["user_id"]))
-        security.start_session(cur, request, response, row["user_id"])
+        security.start_session(cur, request, response, row["user_id"], demo=bool(row["is_demo"]))
     return {"user": security.user_json(row)}
 
 
@@ -119,12 +119,15 @@ def demo(request: Request, response: Response):
     if not request.app.state.settings.demo_enabled:
         raise unavailable
     security.count_attempt(request, "demo")
+    row = db.fetch_one("SELECT user_id, username, is_demo FROM app_user WHERE is_demo ORDER BY user_id LIMIT 1")
+    if row is None:
+        raise unavailable
     with db.transaction() as cur:
-        cur.execute("SELECT user_id, username, is_demo FROM app_user WHERE is_demo ORDER BY user_id LIMIT 1")
-        row = cur.fetchone()
-        if row is None:
+        # By primary key: locking the search above would lock every row it reads.
+        cur.execute("SELECT 1 FROM app_user WHERE user_id = %s FOR UPDATE", (row["user_id"],))
+        if cur.fetchone() is None:
             raise unavailable
-        security.start_session(cur, request, response, row["user_id"])
+        security.start_session(cur, request, response, row["user_id"], demo=True)
     return {"user": security.user_json(row)}
 
 

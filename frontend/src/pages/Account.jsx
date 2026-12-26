@@ -56,7 +56,13 @@ function Account({ isNew }) {
       <VStack gap={4} width="min(360px, 100%)">
         {next !== '/' && <Text color="secondary">Log in or create an account to continue.</Text>}
         {closed
-          ? <Banner status="info" title="Registration is closed" collapsible={false} />
+          ? (
+            <>
+              <Banner status="info" title="Registration is closed" collapsible={false} />
+              {/* The demo button can fail too, and the form that shows errors is not here. */}
+              <ErrorBanner error={error} />
+            </>
+          )
           : (
             <form noValidate onSubmit={submit}>
               <VStack gap={3}>

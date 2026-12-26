@@ -75,7 +75,7 @@ docker-compose.yml, docker-compose.dev.yml, .env.example
 
 - `app_user`: `user_id` is `AUTO_INCREMENT`; add `password_hash VARCHAR(255) NULL` (NULL: cannot log in), `is_sample BOOLEAN NOT NULL DEFAULT FALSE`, `is_demo BOOLEAN NOT NULL DEFAULT FALSE`, `created_at`.
 - Deleting a user cascades to `user_platform`, `library_entry`, `review` and `user_session`.
-- `user_session(token_hash CHAR(64) PK, user_id, created_at, expires_at)`. Only the SHA-256 of the token is stored.
+- `user_session(token_hash CHAR(64) PK, user_id, ip, seq, created_at, expires_at)`; `seq` is the order sessions were started in. Only the SHA-256 of the token is stored.
 - `auth_attempt`: rate-limit records, deleted after a day, so no rate-limit window may be longer.
 - `maintenance_run(job PK, ran_at)`: when the demo account was last reset.
 - The demo account is found by `is_demo`, not by name: it is called `demo_account` or `demo_2` if a real person already has `demo`.
@@ -86,7 +86,7 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 
 **Errors** always have the form `{"detail": "<message to show the user>"}`. Validation failures are 422 with the same form plus `"fields": {"<field>": "<message>"}`. Unexpected errors are 500 with a generic message and the request id; the details only go to the log.
 
-**Access.** *user* endpoints answer 401 without a valid session. Unsafe methods need a matching `Origin` (or no `Origin` and no cookie), otherwise 403. Rate-limited requests get 429 with `Retry-After`.
+**Access.** *user* endpoints answer 401 without a valid session. Unsafe methods need a matching `Origin` (or no `Origin` and no cookie), otherwise 403. Rate-limited requests get 429 with `Retry-After` (see the limits below).
 
 `User` = `{user_id, username, is_demo}`. `Release` = `{game_id, title, platform_id, platform, release_date|null}`. `Page<T>` = `{results: T[], has_next}`; `page` starts at 1 and stops at 200 (422 above that; `has_next` is false on page 200), because deep pages are slow.
 
@@ -99,7 +99,7 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 | `GET /games?q=&limit=` | anyone | picker: `[{game_id, title, year\|null}]`, in the order of `/search` with `q` |
 | `GET /search?q=&platform=&genre=&page=` | anyone | `Page<Release>`, 50 per page. Without `q`: most owned on Steam first (games with no owner count last), then title, then `game_id`. With `q`: exact title, then titles where a word starts with `q`, then other titles containing it; each group in the same order as without `q`. A word starts at the start of the title or after a space or `- ( [ / : "` |
 | `GET /upcoming?page=` | anyone | `Page<Release>`, 50 per page, undated last |
-| `GET /genres/{genre_id}/top?min_ratings=` | anyone | up to 10 `{game_id, title, average_rating, rating_count}`. `min_ratings` defaults to 3. An unknown genre gives `[]` |
+| `GET /genres/{genre_id}/top?min_ratings=` | anyone | up to 10 `{game_id, title, average_rating, rating_count}`. `min_ratings` defaults to 3. An unknown genre gives `[]`. Results are up to a minute old |
 | `GET /games/{game_id}` | anyone | `{game_id, title, year, steam_app_id, platforms:[{platform_id,name,release_date}], genres:[{genre_id,name}], developers:[name], publishers:[name], average_rating\|null, rating_count, review_count}` |
 | `GET /games/{game_id}/reviews?page=` | anyone | `Page<{user_id, username, is_sample, score\|null, body\|null, created_at}>`, 20 per page, newest first |
 | `GET /auth/me` | anyone | `{user: User\|null}` |
@@ -112,13 +112,21 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 | `GET /me/platforms`, `PUT /me/platforms` `{platform_ids}` | user | `{platform_ids: [..]}` |
 | `GET /me/upcoming?page=` | user | `Page<Release>` on the user's platforms, minus games in their library |
 | `GET /me/library` | user | `[{game_id, title, status, hours_played, added_at}]`, newest first |
-| `POST /me/library` `{game_id, status, hours_played}` | user | 201; 409 if already there |
+| `POST /me/library` `{game_id, status, hours_played}` | user | 201; 409 if already there or the library is full |
 | `PUT /me/library/{game_id}` `{status, hours_played, expected_status, expected_hours_played}` | user | 204. 409 if the row no longer has the expected values |
 | `DELETE /me/library/{game_id}` | user | 204 |
 | `GET /me/games/{game_id}` | user | `{entry: {status, hours_played, added_at}\|null, review: {score, body, created_at}\|null}` |
-| `PUT /me/reviews/{game_id}` `{score\|null, body\|null}` | user | 204 |
+| `PUT /me/reviews/{game_id}` `{score\|null, body\|null}` | user | 204; 409 for a new review at the limit |
 | `DELETE /me/reviews/{game_id}` | user | 204 |
 
 Rules: usernames match `^[A-Za-z0-9_]{3,30}$` and are unique ignoring case. Passwords are 8 to 128 characters. Status is `backlog`, `playing` or `completed`. Hours are 0 to 999999.9 in steps of 0.1. A review needs a score (1 to 10), text (up to 2000 characters), or both.
 
+A library holds at most 5,000 games (200 for the demo account) and a user has at most 5,000 reviews; replacing a review still works at the limit. These also hold for simultaneous requests.
+
 The demo account can edit its library and platforms. It gets 403 with a clear message for writing or deleting reviews, changing the password and deleting the account, because visitors share it.
+
+**Logging in.** Per client address (an IPv6 /64 counts as one) in 15 minutes: 60 logins and password checks, successful or not, and within them 30 failures, 5 for one username. Also per hour: 10 registrations and 30 demo entries. These counts are in the database, so all workers share them.
+
+**Sessions.** A user keeps at most 20; a new one ends the oldest. They last `SESSION_DAYS`. The demo account's are shared by different people, so its 20 are per client address, and they last one day.
+
+**Public lists.** `/games`, `/search`, `/upcoming` and `/genres/{genre_id}/top` share one allowance per client address: 120 requests at once, refilled at 2 a second. It is kept in memory, so each worker process counts by itself, and at most 10,000 addresses are remembered. Each worker also keeps up to 256 top-rated results for 60 seconds and computes one at a time (503 after waiting 10 seconds).

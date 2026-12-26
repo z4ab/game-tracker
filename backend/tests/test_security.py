@@ -120,3 +120,37 @@ def test_unsafe_bodies_must_be_json(settings):
         typed = client.post("/api/probe", content=b"{}",
                             headers={"Content-Type": "Application/JSON; charset=utf-8"})
         assert typed.status_code == 200
+
+
+def test_the_throttle_refills():
+    now = [0.0]
+    throttle = security.Throttle(limit=3, window=60, clock=lambda: now[0])
+    assert [throttle.wait("a") for _ in range(4)] == [0, 0, 0, 20]
+    assert throttle.wait("b") == 0
+    now[0] = 19
+    assert throttle.wait("a") == 1  # asking while refused costs nothing
+    now[0] = 20
+    assert [throttle.wait("a"), throttle.wait("a")] == [0, 20]
+    now[0] = 1000
+    assert [throttle.wait("a") for _ in range(4)] == [0, 0, 0, 20]
+
+
+def test_the_throttle_remembers_a_bounded_number_of_addresses():
+    throttle = security.Throttle(limit=1, window=60, max_keys=100)
+    for n in range(1000):
+        throttle.wait(n)
+        throttle.wait("busy")
+    assert len(throttle.buckets) == 100
+    assert throttle.wait("busy") > 0  # one still in use is not forgotten
+
+
+def test_the_throttle_is_thread_safe():
+    throttle = security.Throttle(limit=500, window=60, clock=lambda: 0.0)
+    allowed = []
+    threads = [threading.Thread(target=lambda: allowed.extend(throttle.wait("a") for _ in range(100)))
+               for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert allowed.count(0) == 500 and len(allowed) == 800

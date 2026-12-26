@@ -1,8 +1,11 @@
 """Password hashing, sessions, current-user dependencies, the origin check and rate limits."""
 import hashlib
 import ipaddress
+import math
 import secrets
 import threading
+import time
+from collections import OrderedDict
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -51,6 +54,9 @@ def verify_password(stored_hash, password):
 
 # kind: (per username and address, per address, window in seconds)
 LIMITS = {
+    # Every login and password check, successes included: each costs an argon2 hash, and a
+    # login adds a session. High enough for an office behind one address.
+    "check": (None, 60, 15 * 60),
     "login": (5, 30, 15 * 60),        # failures only
     "password": (5, 30, 15 * 60),     # failures only
     "register": (None, 10, 60 * 60),
@@ -114,7 +120,9 @@ def wrong_password(field):
 
 
 def check_password(request, kind, username, stored_hash, password):
-    """verify_password under a rate limit that only failures count towards."""
+    """verify_password under two rate limits: a high one that every check counts towards,
+    and a low one that only failures do."""
+    count_attempt(request, "check")
     attempt_id = count_attempt(request, kind, username)
     try:
         correct = verify_password(stored_hash, password)
@@ -126,7 +134,57 @@ def check_password(request, kind, username, stored_hash, password):
     return correct
 
 
+# Request throttle for the public catalog
+
+class Throttle:
+    """A token bucket per address: `limit` requests at once, refilled over `window` seconds.
+
+    Kept in memory, so each worker counts by itself. At most `max_keys` addresses are
+    remembered; the one unseen for longest is forgotten first.
+    """
+
+    def __init__(self, limit=120, window=60, max_keys=10_000, clock=time.monotonic):
+        self.limit = limit
+        self.rate = limit / window
+        self.max_keys = max_keys
+        self.clock = clock
+        self.buckets = OrderedDict()  # key: (tokens, when they were counted)
+        self.lock = threading.Lock()
+
+    def wait(self, key):
+        """0 if a request may go ahead now, else the seconds until one may."""
+        with self.lock:
+            now = self.clock()
+            tokens, then = self.buckets.pop(key, (self.limit, now))
+            tokens = min(self.limit, tokens + (now - then) * self.rate)
+            wait = 0 if tokens >= 1 else math.ceil((1 - tokens) / self.rate)
+            self.buckets[key] = (tokens if wait else tokens - 1, now)
+            if len(self.buckets) > self.max_keys:
+                self.buckets.popitem(last=False)
+        return wait
+
+    def clear(self):
+        with self.lock:
+            self.buckets.clear()
+
+
+public_throttle = Throttle()
+
+
+# async, so that it costs no trip to the thread pool.
+async def throttle_public(request: Request):
+    wait = public_throttle.wait(client_ip(request))
+    if wait:
+        raise HTTPException(429, f"Too many requests. Try again in {wait} second{'s' if wait > 1 else ''}.",
+                            {"Retry-After": str(wait)})
+
+
 # Sessions
+
+MAX_SESSIONS = 20
+# Visitors come and go, so the demo's sessions are not kept for long.
+DEMO_SESSION_DAYS = 1
+
 
 def cookie_options(settings):
     return {"path": "/", "httponly": True, "samesite": "lax", "secure": settings.cookie_secure}
@@ -153,16 +211,36 @@ def end_session(cur, request):
         cur.execute("DELETE FROM user_session WHERE token_hash = %s", (old,))
 
 
-def start_session(cur, request, response, user_id):
-    """Replaces any session the browser had with a new one for user_id."""
+def start_session(cur, request, response, user_id, demo=False):
+    """Replaces any session the browser had with a new one for user_id.
+
+    cur's transaction must hold the user's row lock (or have just written that row), before
+    any plain SELECT, so that simultaneous logins see each other's sessions.
+    """
     settings = request.app.state.settings
     end_session(cur, request)
     token = secrets.token_urlsafe(32)  # 32 random bytes
+    days = DEMO_SESSION_DAYS if demo else settings.session_days
+    address = client_ip(request)
     cur.execute("""
-        INSERT INTO user_session (token_hash, user_id, expires_at)
-        VALUES (%s, %s, NOW() + INTERVAL %s DAY)""", (token_hash(token), user_id, settings.session_days))
-    response.set_cookie(cookie_name(settings), token, max_age=settings.session_days * 86400,
-                        **cookie_options(settings))
+        INSERT INTO user_session (token_hash, user_id, ip, expires_at)
+        VALUES (%s, %s, %s, NOW() + INTERVAL %s DAY)""", (token_hash(token), user_id, address, days))
+    end_oldest_sessions(cur, user_id, address if demo else None)
+    response.set_cookie(cookie_name(settings), token, max_age=days * 86400, **cookie_options(settings))
+
+
+def end_oldest_sessions(cur, user_id, address):
+    """Keeps the newest MAX_SESSIONS. The demo's sessions belong to different people, so with
+    an address only that address's are counted and ended: no visitor can push out another's."""
+    condition, params = "user_id = %s", [user_id]
+    if address is not None:
+        condition += " AND ip = %s"
+        params.append(address)
+    cur.execute(f"SELECT token_hash FROM user_session WHERE {condition} ORDER BY seq DESC LIMIT 1000 OFFSET %s",
+                [*params, MAX_SESSIONS])
+    old = [row["token_hash"] for row in cur.fetchall()]
+    if old:
+        cur.execute(f"DELETE FROM user_session WHERE token_hash IN ({', '.join(['%s'] * len(old))})", old)
 
 
 def clear_cookie(request, response):

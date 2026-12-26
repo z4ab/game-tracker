@@ -2,8 +2,11 @@ from datetime import date
 
 import pytest
 
+from app import security
 from app.routers import catalog as catalog_router
 from app.routers.catalog import MAX_PAGE
+from conftest import browser
+from test_auth import race
 
 
 def titles(response):
@@ -228,3 +231,62 @@ def test_unknown_game_is_404(client, catalog):
     for path in ("/api/games/999", "/api/games/999/reviews", f"/api/games/{10**20}"):
         response = client.get(path)
         assert (response.status_code, response.json()) == (404, {"detail": "Game not found"})
+
+
+# Keeping top-rated results, and throttling the costly lists
+
+@pytest.fixture
+def ranked(monkeypatch):
+    """The arguments of each ranking actually computed."""
+    calls = []
+    original = catalog_router.rank_genre
+    monkeypatch.setattr(catalog_router, "rank_genre", lambda *args: calls.append(args) or original(*args))
+    return calls
+
+
+def test_top_rated_is_kept_for_a_minute(client, catalog, make, ranked, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(catalog_router.time, "monotonic", lambda: now[0])
+    make.review(make.user(), 1, 8)
+    top = lambda: client.get("/api/genres/1/top", params={"min_ratings": 1}).json()
+    first = top()
+    make.review(make.user(), 1, 2)
+    now[0] += 59
+    assert top() == first and ranked == [(1, 1)]
+    now[0] += 2
+    assert top()[0]["rating_count"] == 2 and len(ranked) == 2
+
+
+def test_top_rated_cache_is_bounded(client, catalog, ranked, monkeypatch):
+    monkeypatch.setattr(catalog_router, "TOP_CACHE_SIZE", 3)
+    for min_ratings in (1, 2, 3, 4, 5):
+        assert client.get("/api/genres/1/top", params={"min_ratings": min_ratings}).status_code == 200
+    assert list(catalog_router.top_cache) == [(1, 3), (1, 4), (1, 5)]
+    # Unknown genres are neither ranked nor remembered.
+    for genre_id in (99, 10**30):
+        assert client.get(f"/api/genres/{genre_id}/top").json() == []
+    assert len(catalog_router.top_cache) == 3 and len(ranked) == 5
+
+
+def test_simultaneous_requests_rank_a_genre_once(client, catalog, ranked):
+    results = race(*[lambda: client.get("/api/genres/1/top") for _ in range(8)])
+    assert [r.status_code for r in results] == [200] * 8
+    assert len(ranked) == 1
+
+
+COSTLY = ["/api/search", "/api/games?q=a", "/api/upcoming", "/api/genres/1/top"]
+
+
+def test_costly_lists_are_throttled_per_address(client, catalog, monkeypatch):
+    monkeypatch.setattr(security.public_throttle, "clock", lambda: 1000.0)  # no refill meanwhile
+    statuses = [client.get(COSTLY[n % 4]).status_code for n in range(120)]
+    assert statuses == [200] * 120
+    for path in COSTLY:
+        refused = client.get(path)
+        assert refused.status_code == 429
+        assert refused.headers["retry-after"] == "1"
+        assert refused.json() == {"detail": "Too many requests. Try again in 1 second."}
+    for path in ("/api/games/1", "/api/games/1/reviews", "/api/platforms", "/api/genres"):
+        assert client.get(path).status_code == 200
+    with browser(client.app, "198.51.100.8") as other:
+        assert other.get("/api/search").status_code == 200
