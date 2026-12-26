@@ -2,7 +2,8 @@
 # Replace the database with a dump from ./backups. Run on the server:
 #   ./deploy/restore.sh                     list the dumps
 #   ./deploy/restore.sh <file> [--yes]      restore one
-# The site is down while it runs. A dump of the current data is taken first;
+# The site is down while it runs, and everyone has to log in again afterwards.
+# A dump of the current data is taken first;
 # SKIP_SAFETY_BACKUP=1 skips that when the database is too broken to dump.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -48,11 +49,13 @@ if ! in_backup backup -c '
   export MYSQL_PWD=$DB_PASSWORD
   mysql -h "$DB_HOST" -u "$DB_USER" -e "DROP DATABASE IF EXISTS \`$DB_NAME\`; CREATE DATABASE \`$DB_NAME\`"
   zcat "/backups/$1" | mysql -h "$DB_HOST" -u "$DB_USER" "$DB_NAME"
+  # Sessions ended since the dump (logout, password change) must not come back.
+  mysql -h "$DB_HOST" -u "$DB_USER" "$DB_NAME" -e "DELETE FROM user_session"
 ' restore "$file"; then
   echo "Restore FAILED and the site is left stopped. Fix the cause and run this again." >&2
   exit 1
 fi
 
 # `up` runs setup again, which applies any migrations newer than the dump.
-echo "Restored backups/$file. Starting the site."
+echo "Restored backups/$file. Everyone has to log in again. Starting the site."
 docker compose up -d

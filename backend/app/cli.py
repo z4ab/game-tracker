@@ -3,6 +3,7 @@
 To add a command, write a function taking (settings, args) and register it in COMMANDS.
 """
 import argparse
+import getpass
 import logging
 import signal
 import sys
@@ -10,10 +11,11 @@ import threading
 
 import pymysql
 
-from . import data
+from . import data, db, security
 from .config import ConfigError, load_settings
 from .db import DatabaseUnavailable
 from .migrate import MigrationError, migrate
+from .routers.auth import USERNAME, check_new_password
 
 
 def cmd_migrate(settings, args):
@@ -64,6 +66,57 @@ def add_remove_sample_users_options(parser):
     parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
 
 
+def find_account(cur, username):
+    # As at login: a name that could not have been registered is not looked up, because
+    # the collation would match it to an account whose name differs by accents.
+    row = None
+    if USERNAME.fullmatch(username):
+        cur.execute("SELECT user_id, username, is_sample, is_demo FROM app_user WHERE username = %s", (username,))
+        row = cur.fetchone()
+    if row is None:
+        raise data.DataError(f"there is no account named {username!r}")
+    if row["is_demo"]:
+        raise data.DataError("the demo account is shared and has no password")
+    if row["is_sample"]:
+        raise data.DataError(f"{row['username']!r} is a made-up sample user, which nobody can log in to")
+    return row
+
+
+def read_new_password():
+    """Asked for twice without echo, or one line from standard input when that is not a terminal."""
+    try:
+        if sys.stdin.isatty():
+            password = getpass.getpass("New password: ")
+            if getpass.getpass("Repeat the new password: ") != password:
+                raise data.DataError("the passwords do not match; nothing was changed")
+        else:
+            password = sys.stdin.readline().removesuffix("\n").removesuffix("\r")
+    except (EOFError, UnicodeError):
+        raise data.DataError("could not read a password; nothing was changed") from None
+    try:
+        return check_new_password(password)
+    except ValueError as err:  # the message never contains the password
+        raise data.DataError(f"{err}; nothing was changed") from None
+
+
+def cmd_set_password(settings, args):
+    with db.connect(settings) as conn, conn.cursor() as cur:
+        user = find_account(cur, args.username)
+        password_hash = security.hash_password(read_new_password())
+        conn.begin()
+        # The row lock makes a login in progress wait, so its session is ended too.
+        cur.execute("UPDATE app_user SET password_hash = %s WHERE user_id = %s", (password_hash, user["user_id"]))
+        if not cur.rowcount:
+            raise data.DataError("the account was just deleted; nothing was changed")
+        cur.execute("DELETE FROM user_session WHERE user_id = %s", (user["user_id"],))
+        conn.commit()
+    progress(f"Changed the password of {user['username']!r} and ended its sessions.")
+
+
+def add_set_password_options(parser):
+    parser.add_argument("username")
+
+
 def cmd_setup(settings, args):
     cmd_migrate(settings, args)
     data.load_data(settings, report=progress)
@@ -94,6 +147,8 @@ COMMANDS = {
     "reset-demo": (cmd_reset_demo, "restore the demo account's library and platforms", None),
     "remove-sample-users": (cmd_remove_sample_users, "delete the sample users and their data",
                             add_remove_sample_users_options),
+    "set-password": (cmd_set_password, "set a new password for a user who has lost theirs",
+                     add_set_password_options),
     "setup": (cmd_setup, "migrate, load the data and create the demo account", None),
     "maintenance": (cmd_maintenance, "delete expired rows and reset the demo daily", add_maintenance_options),
 }

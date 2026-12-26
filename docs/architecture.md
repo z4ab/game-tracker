@@ -66,6 +66,7 @@ docker-compose.yml, docker-compose.dev.yml, .env.example
 - `python -m app.cli ensure-demo`: create the demo account if missing.
 - `python -m app.cli reset-demo`: restore the demo account's library and platforms to their seeded state.
 - `python -m app.cli remove-sample-users`: delete the sample users with their libraries and reviews. Real accounts are untouched.
+- `python -m app.cli set-password <username>`: operator reset of a forgotten password. Asks twice without echo, or reads one line from standard input when that is not a terminal. Same password rules as registration; refuses sample users and the demo account; ends the user's sessions.
 - `python -m app.cli setup`: migrate, load-data (honouring `LOAD_SAMPLE_USERS`), ensure-demo.
 - `python -m app.cli maintenance [--loop]`: delete expired sessions and old rate-limit rows; reset the demo account once a day.
 - API server: `uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers`.

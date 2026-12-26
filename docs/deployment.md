@@ -2,6 +2,8 @@
 
 One server runs everything with Docker Compose: the database, the API, the web server, a maintenance job and nightly backups. Only the web server is reachable from outside.
 
+[Updating](#updating) means a short outage. In tests on a development PC, without the sample users, the site was unavailable for 12 to 21 seconds while `docker compose up -d` replaced the app containers, and about 25 seconds when the database was replaced too. Allow more on a slow or busy server (over a minute has been seen) or when a migration has much to do.
+
 HTTPS has not been tested with a real domain yet, only with a local certificate. Treat the first deployment as that test, and go through the [checklist](#go-live-checklist).
 
 ## Requirements
@@ -15,7 +17,7 @@ The commands below assume your user can run `docker` (it is in the `docker` grou
 
 ## DNS and firewall
 
-1. Add a DNS `A` record (and `AAAA` if the server has IPv6) for your domain, pointing at the server. Remove any `AAAA` record that does not point there.
+1. Add a DNS `A` record for your domain, pointing at the server. Do not add an `AAAA` (IPv6) record, and remove any that exists. The Compose networks are IPv4 only, so Docker would normally relay IPv6 visitors through one internal address: to the app they would all be one client, sharing one login rate limit.
 2. Open ports 80/tcp, 443/tcp and 443/udp, both in your provider's firewall and on the server. With `ufw`:
 
    ```bash
@@ -104,9 +106,17 @@ docker compose up -d
 docker compose ps -a
 ```
 
-With a bundle, copy a new one over the old `~/game-tracker.bundle` first; `git pull` reads from it. `setup` applies new database migrations before the new API starts. The site is unavailable for a short time while containers restart.
+With a bundle, copy a new one over the old `~/game-tracker.bundle` first; `git pull` reads from it. `setup` applies new database migrations before the new API starts. The site is down from `docker compose up -d` until the new containers are healthy, usually well under a minute.
 
-Migrations are not undone by going back to older code. To roll back an update that changed the database, check out the old commit and [restore](#restoring) the dump you just took.
+Migrations are not undone by going back to older code. To roll back an update that changed the database, check out the old commit, rebuild, and only then [restore](#restoring) the dump you took before updating:
+
+```bash
+git checkout <old-commit>
+docker compose build
+./deploy/restore.sh gametracker-YYYYMMDDTHHMMSSZ.sql.gz
+```
+
+Do not skip the build. The restore script starts whatever images were built last, and the newer ones would apply their migrations to the restored database again. `git log` shows the commits; `git checkout main` goes back before the next update.
 
 ## Settings
 
@@ -190,7 +200,9 @@ Run the command once by hand with `sudo` and check that the files arrived.
 ./deploy/restore.sh gametracker-YYYYMMDDTHHMMSSZ.sql.gz       # restore one
 ```
 
-The script checks the dump, asks you to type `restore`, stops the site, takes a safety dump of the current data, replaces the database and starts the site again. If the database is too broken to dump, run it with `SKIP_SAFETY_BACKUP=1` in front. Everything written after the dump was taken is lost, including new accounts.
+The script checks the dump, asks you to type `restore`, stops the site, takes a safety dump of the current data, replaces the database and starts the site again. If the database is too broken to dump, run it with `SKIP_SAFETY_BACKUP=1` in front. Everything written after the dump was taken is lost, including new accounts. Everyone has to log in again: the script deletes all sessions, so that one ended after the dump (by logging out or changing a password) does not start working again. A password changed after the dump is back to the old one.
+
+The site is down for the whole restore. With the full data this took 3.5 minutes on a busy PC.
 
 On a new server: follow this guide up to the first start, copy the dump into `/opt/game-tracker/backups/` (with `sudo`), and restore it. The new server's `.env` passwords do not have to match the old ones.
 
@@ -198,31 +210,13 @@ Try a restore once before you need one.
 
 ## Forgotten passwords
 
-The app has no email, so it cannot send reset links, and there is no reset command. A logged-in user can change their password in the app.
-
-As the operator you can set a new password directly. First make sure the person asking really owns the account. This asks for the username and the new password, and ends that account's sessions:
+The app has no email, so it cannot send reset links. A logged-in user can change their password in the app. For someone who cannot log in, first make sure the person asking really owns the account, then set a new password as the operator:
 
 ```bash
-docker compose exec api python -c '
-import getpass
-from app import db
-from app.config import load_settings
-from app.security import hash_password
-
-name = input("Username: ")
-new = getpass.getpass("New password (8 to 128 characters): ")
-if not 8 <= len(new) <= 128:
-    raise SystemExit("Not changed: use 8 to 128 characters.")
-with db.connect(load_settings()) as conn, conn.cursor() as cur:
-    cur.execute("SELECT user_id FROM app_user WHERE username = %s AND password_hash IS NOT NULL AND NOT is_demo", (name,))
-    row = cur.fetchone()
-    if not row:
-        raise SystemExit("No such account.")
-    cur.execute("UPDATE app_user SET password_hash = %s WHERE user_id = %s", (hash_password(new), row["user_id"]))
-    cur.execute("DELETE FROM user_session WHERE user_id = %s", (row["user_id"],))
-print("Password changed.")
-'
+docker compose exec api python -m app.cli set-password <username>
 ```
+
+It asks for the new password twice without showing it, applies the same rules as registration and logs that account out everywhere. It refuses the sample users and the demo account. From a script, add `-T` after `exec` and send the password as one line on standard input; keep it out of your shell history.
 
 Give the user the temporary password over a channel you trust, and ask them to change it.
 
@@ -270,6 +264,7 @@ Give the user the temporary password over a channel you trust, and ask them to c
 ## Go-live checklist
 
 - [ ] `https://` loads with a valid certificate, and `http://` redirects to it.
+- [ ] The domain has an `A` record and no `AAAA` record, so that visitors do not [share one login rate limit](#dns-and-firewall).
 - [ ] `/api/ready` answers, and every service in `docker compose ps -a` is healthy (`setup` exited 0).
 - [ ] Register, log in, log out, add a game to the library and write a review.
 - [ ] `COOKIE_SECURE=true`, `ALLOW_INSECURE_HTTP=false`.

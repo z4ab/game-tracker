@@ -40,7 +40,8 @@ case ${1:-loop} in
     # So that `docker stop` does not have to wait for the sleep.
     trap 'exit 0' TERM INT
     rm -f "$dir"/.*.partial
-    if ! find "$dir" -name "$DB_NAME-*.sql.gz" -mmin -1440 | grep -q .; then
+    # Not `find | grep -q`: under pipefail, find killed by SIGPIPE would read as "no dump".
+    if [[ -z $(find "$dir" -name "$DB_NAME-*.sql.gz" -mmin -1440 -print -quit) ]]; then
       backup || true
     fi
     while true; do

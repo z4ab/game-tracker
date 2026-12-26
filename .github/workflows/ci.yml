@@ -73,8 +73,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # SC2337: pipefail race with `grep -q`, reported for deploy/backup.sh by newer releases.
-      - run: shellcheck --severity=warning --exclude=SC2337 deploy/*.sh
+      - run: shellcheck --severity=warning deploy/*.sh
 
   stack:
     runs-on: ubuntu-latest
