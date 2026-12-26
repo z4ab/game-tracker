@@ -43,7 +43,7 @@ def test_only_a_few_hashes_run_at_once(monkeypatch):
         thread.start()
     for thread in threads:
         thread.join()
-    assert most[0] == 4
+    assert most[0] == 2
 
 
 def test_waiting_too_long_for_a_slot_is_a_503(monkeypatch):

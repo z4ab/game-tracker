@@ -141,10 +141,9 @@ def change_password(body: PasswordChange, request: Request, response: Response,
     security.refuse_demo(user, "change its password")
     row = db.fetch_one("SELECT password_hash FROM app_user WHERE user_id = %s", (user["user_id"],))
     stored = row and row["password_hash"]
-    # 403, not 401: the session is still good.
     if not security.check_password(request, "password", user["username"].lower(), stored,
                                    body.current_password):
-        raise HTTPException(403, "The current password is wrong.")
+        return security.wrong_password("current_password")
     new_hash = security.hash_password(body.new_password)
     with db.transaction() as cur:
         cur.execute("UPDATE app_user SET password_hash = %s WHERE user_id = %s AND password_hash = %s",

@@ -15,8 +15,9 @@ from . import db, errors
 PASSWORD_MIN, PASSWORD_MAX = 8, 128
 # OWASP's smallest recommended argon2id setting: 19 MiB per hash, fit for a small server.
 hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
-# Each worker process hashes at most this many at once, so a burst of logins cannot exhaust memory.
-hash_slots = threading.BoundedSemaphore(4)
+# Each worker process hashes at most this many at once, so a burst of logins cannot exhaust
+# memory: 2 workers x 2 x 19 MiB fits the API container's 384 MB limit.
+hash_slots = threading.BoundedSemaphore(2)
 HASH_WAIT = 10
 # Checked when there is no real hash, so that a missing account takes as long as a wrong password.
 DUMMY_HASH = hasher.hash(secrets.token_urlsafe(32))
@@ -105,6 +106,11 @@ def count_attempt(request, kind, username=None):
 def forget_attempt(attempt_id):
     with db.cursor() as cur:
         cur.execute("DELETE FROM auth_attempt WHERE attempt_id = %s", (attempt_id,))
+
+
+def wrong_password(field):
+    """For a signed-in user. Not 401, which tells the frontend that the session has ended."""
+    return errors.error_response(422, "Wrong password", fields={field: "Wrong password"})
 
 
 def check_password(request, kind, username, stored_hash, password):

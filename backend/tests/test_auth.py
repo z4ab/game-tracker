@@ -335,7 +335,8 @@ def test_change_password_checks(visit):
     assert change(client).status_code == 401
     register(client)
     wrong = change(client, current="not the password")
-    assert (wrong.status_code, wrong.json()) == (403, {"detail": "The current password is wrong."})
+    assert (wrong.status_code, wrong.json()) == (
+        422, {"detail": "Wrong password", "fields": {"current_password": "Wrong password"}})
     short = change(client, new="short")
     assert short.status_code == 422 and list(short.json()["fields"]) == ["new_password"]
     assert login(visit()).status_code == 200
@@ -422,7 +423,7 @@ def test_password_checks_are_limited(visit):
     client = visit()
     register(client)
     statuses = [change(client, current="not the password").status_code for _ in range(6)]
-    assert statuses == [403] * 5 + [429]
+    assert statuses == [422] * 5 + [429]
     assert change(client).status_code == 429
     # Logging in is counted separately.
     assert login(visit()).status_code == 200
