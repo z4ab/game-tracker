@@ -1,6 +1,7 @@
 """R11c: time the R11a/R11b sessions, then run many clients on one row.
 
-Run from the repository root, with the production database loaded and Docker up:
+Run from the repository root, with the coursework database (docs/coursework.md) up and the
+production data loaded:
     backend/.venv/bin/python scripts/concurrency_timing.py > docs/concurrency/timing.out
 
 Part 1 replays the R11a interleaving (A reads, B reads, A writes, B writes) on the SincereMen
@@ -40,7 +41,8 @@ UPDATE_FIX = """UPDATE library_entry SET status = %s, hours_played = %s
 
 
 def connect():
-    # Same settings as backend/main.py: autocommit, and rowcount counts matched rows.
+    # Same settings as the coursework app (backend/main.py at commit a8c56bf): autocommit, and
+    # rowcount counts matched rows.
     return pymysql.connect(host="127.0.0.1", user="cs348_app", password="cs348_pass",
                            database="cs348", autocommit=True,
                            client_flag=pymysql.constants.CLIENT.FOUND_ROWS)
