@@ -75,7 +75,9 @@ docker-compose.yml, docker-compose.dev.yml, .env.example
 - `app_user`: `user_id` is `AUTO_INCREMENT`; add `password_hash VARCHAR(255) NULL` (NULL: cannot log in), `is_sample BOOLEAN NOT NULL DEFAULT FALSE`, `is_demo BOOLEAN NOT NULL DEFAULT FALSE`, `created_at`.
 - Deleting a user cascades to `user_platform`, `library_entry`, `review` and `user_session`.
 - `user_session(token_hash CHAR(64) PK, user_id, created_at, expires_at)`. Only the SHA-256 of the token is stored.
-- `auth_attempt`: rate-limit records.
+- `auth_attempt`: rate-limit records, deleted after a day, so no rate-limit window may be longer.
+- `maintenance_run(job PK, ran_at)`: when the demo account was last reset.
+- The demo account is found by `is_demo`, not by name: it is called `demo_account` or `demo_2` if a real person already has `demo`.
 
 ## HTTP API
 
