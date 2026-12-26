@@ -12,7 +12,7 @@ A full-stack web app with a hand-written SQL backend, deployable to a single ser
 ![MySQL 8.4](https://img.shields.io/badge/MySQL_8.4-4479A1?logo=mysql&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white)
 
-[Highlights](#engineering-highlights) · [Architecture](#architecture) · [Quick start](#quick-start) · [Docs](#documentation) · [Team](#team)
+[Technical details](#technical-details) · [Architecture](#architecture) · [Quick start](#quick-start) · [Docs](#documentation)
 
 <img src="docs/images/library.png" alt="The library page, listing games with their status and hours played" width="850">
 
@@ -32,7 +32,7 @@ A full-stack web app with a hand-written SQL backend, deployable to a single ser
 | **Top rated** | **On a phone** |
 | <img src="docs/images/top.png" alt="The ten highest-rated role-playing games"> | <img src="docs/images/library-phone.png" alt="The library page on a phone" width="170"> |
 
-## Engineering highlights
+## Technical details
 
 **Simultaneous edits don't lose data.** If two devices edit the same library entry, a plain `UPDATE` lets the second silently overwrite the first. Here a save only applies if the row still holds the values the page loaded. Otherwise the API answers `409 Conflict` and the page loads the current values. In a test with 16 clients each adding 10 hours to one row, the plain version lost 150 of the 160 hours, and this one lost none. The cost is retries, which grow with contention. ([measurements](docs/concurrency/timing.md))
 
@@ -113,17 +113,3 @@ These settings are for your own computer only. To run it on a server, follow the
 Games, platforms, genres and companies come from [IGDB](https://api-docs.igdb.com/). Steam owner estimates come from a [SteamSpy-based dataset](https://huggingface.co/datasets/FronkonGames/steam-games-dataset). It is a fixed snapshot. Check the terms of both sources before running a public copy.
 
 **The 25,000 sample users, their libraries and their reviews are made up**, so the ratings in the screenshots are not real opinions. The app labels sample reviews, nobody can log in as a sample user, and `LOAD_SAMPLE_USERS=false` leaves them out.
-
-## Team
-
-Game Tracker began as a five-person project for CS 348 (databases) in Fall 2026.
-
-| Member | Main contributions to the course project |
-|---|---|
-| Zaid Abdulameer | IGDB and Steam data pipeline, datasets, reviews feature, performance and indexes, frontend rebuild |
-| William Ghazal | Schema, upcoming releases and top-rated features, search paging, concurrency fix and timing |
-| Shiva Arya | Schema design, production build script and test queries, backend SQL fixes |
-| Arham Hussain | Feature queries and expected outputs, report |
-| Osaru Osagie | Application description, schema design, design decisions |
-
-Zaid Abdulameer then turned it into the deployable app, adding accounts, the Docker stack, migrations, backups and automated tests, with Claude Code as a coding agent.
