@@ -14,16 +14,38 @@ import { useAuth } from '../auth.jsx'
 import { ConfirmButton } from '../components/ConfirmButton.jsx'
 import { Page } from '../components/Page.jsx'
 import { Announce, ErrorBanner, Loaded } from '../components/status.jsx'
+import { platformName } from '../format.js'
 import { useAction, useLoad } from '../hooks.js'
 
 const fieldStatus = (message) => (message ? { type: 'error', message } : undefined)
 
+// PC, PlayStation 5 and 4, Xbox Series X|S and One, Switch and Switch 2, iOS, Android, Mac, Linux.
+const POPULAR = [6, 167, 48, 169, 49, 130, 508, 39, 34, 14, 3]
+
+// The saved platforms first, then the common ones, then the rest in the server's (name) order.
+function groupPlatforms(platforms, saved) {
+  const byId = new Map(platforms.map((p) => [p.platform_id, p]))
+  const popular = POPULAR.map((id) => byId.get(id)).filter((p) => p && !saved.has(p.platform_id))
+  return [
+    ['Your platforms', platforms.filter((p) => saved.has(p.platform_id))],
+    ['Popular', popular],
+    ['All other platforms', platforms.filter((p) => !saved.has(p.platform_id) && !POPULAR.includes(p.platform_id))],
+  ]
+}
+
 function PlatformForm({ platforms, initial }) {
   const [chosen, setChosen] = useState(() => new Set(initial))
+  // Groups follow what is saved, not what is ticked, so no row moves under the pointer.
+  const [saved, setSaved] = useState(() => new Set(initial))
   const [filter, setFilter] = useState('')
   const [done, setDone] = useState('')
   const { run, pending, error } = useAction()
-  const shown = platforms.filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase()))
+  // Searching the full name too keeps "Windows" finding PC.
+  const matches = (p) => p.name.toLowerCase().includes(filter.trim().toLowerCase())
+  const groups = groupPlatforms(platforms, saved)
+    .map(([name, list]) => [name, list.filter(matches)])
+    .filter(([, list]) => list.length > 0)
+  const shown = groups.reduce((n, [, list]) => n + list.length, 0)
 
   function toggle(id, on) {
     const next = new Set(chosen)
@@ -35,22 +57,30 @@ function PlatformForm({ platforms, initial }) {
 
   const save = () => run(async () => {
     setDone('')
-    const saved = await api('/me/platforms', { method: 'PUT', body: { platform_ids: [...chosen] } })
-    setChosen(new Set(saved.platform_ids))
+    const stored = await api('/me/platforms', { method: 'PUT', body: { platform_ids: [...chosen] } })
+    setChosen(new Set(stored.platform_ids))
+    setSaved(new Set(stored.platform_ids))
     setDone('Platforms saved.')
   })
 
   return (
     <VStack gap={3}>
       <TextInput label="Search platforms" value={filter} onChange={setFilter} startIcon="search" hasClear width="min(320px, 100%)" />
-      <div role="status"><Text color="secondary">{`${chosen.size} selected · ${shown.length} shown`}</Text></div>
+      <div role="status"><Text color="secondary">{`${chosen.size} selected · ${shown} shown`}</Text></div>
       <div role="group" aria-label="Platforms" style={{ maxHeight: 320, overflowY: 'auto', padding: 8 }}>
-        <VStack gap={2}>
-          {shown.map((p) => (
-            <CheckboxInput key={p.platform_id} label={p.name} value={chosen.has(p.platform_id)}
-              onChange={(on) => toggle(p.platform_id, on)} />
+        <VStack gap={4}>
+          {groups.map(([name, list]) => (
+            <div key={name} role="group" aria-label={name}>
+              <VStack gap={2}>
+                <Heading level={3}>{name}</Heading>
+                {list.map((p) => (
+                  <CheckboxInput key={p.platform_id} label={platformName(p.name)} value={chosen.has(p.platform_id)}
+                    onChange={(on) => toggle(p.platform_id, on)} />
+                ))}
+              </VStack>
+            </div>
           ))}
-          {shown.length === 0 && <Text color="secondary">No platform matches.</Text>}
+          {shown === 0 && <Text color="secondary">No platform matches.</Text>}
         </VStack>
       </div>
       <HStack><Button label="Save platforms" variant="primary" isLoading={pending} onClick={save} /></HStack>

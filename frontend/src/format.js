@@ -13,6 +13,9 @@ export function formatReleaseDate(value, now = new Date()) {
   return value.endsWith('-12-31') && value > today ? `${value.slice(0, 4)}, date not announced` : formatDate(value)
 }
 
+// Display only: IGDB's name for the PC platform is too long for a narrow column.
+export const platformName = (name) => (name === 'PC (Microsoft Windows)' ? 'PC' : name)
+
 export const capitalize = (s) => s[0].toUpperCase() + s.slice(1)
 
 export const STATUSES = ['backlog', 'playing', 'completed']
