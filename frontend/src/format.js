@@ -6,6 +6,13 @@ export function formatDate(value) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(undefined, { dateStyle: 'medium' })
 }
 
+// IGDB stores "some time in that year" as December 31, so a future one is only a year.
+// Plain dates compare correctly as text; today is the reader's own calendar day.
+export function formatReleaseDate(value, now = new Date()) {
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+  return value.endsWith('-12-31') && value > today ? `${value.slice(0, 4)}, date not announced` : formatDate(value)
+}
+
 export const capitalize = (s) => s[0].toUpperCase() + s.slice(1)
 
 export const STATUSES = ['backlog', 'playing', 'completed']
