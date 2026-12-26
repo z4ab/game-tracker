@@ -8,9 +8,12 @@ import { api } from '../api.js'
 import { Page } from '../components/Page.jsx'
 import { ReleaseTable } from '../components/ReleaseTable.jsx'
 import { ErrorBanner } from '../components/status.jsx'
+import { platformName } from '../format.js'
 import { useLoad, useQuery } from '../hooks.js'
 
 const options = (rows, id) => (rows ?? []).map((r) => ({ value: String(r[id]), label: r.name }))
+// The picker searches labels, so they stay IGDB's and "windows" still finds PC.
+const showPlatform = (option) => platformName(option.label)
 
 export function Discover() {
   const { params, page, update } = useQuery()
@@ -49,7 +52,8 @@ export function Discover() {
           <TextInput label="Title" isLabelHidden placeholder="Search titles" startIcon="search" value={draft.q}
             onChange={(value) => edit({ q: value })} hasClear width="min(320px, 100%)" />
           <Selector label="Platform" isLabelHidden placeholder="Any platform" options={options(platforms.data, 'platform_id')}
-            value={draft.platform} onChange={(value) => edit({ platform: value })} hasClear hasSearch width={220} />
+            value={draft.platform} onChange={(value) => edit({ platform: value })} hasClear hasSearch width={220}
+            renderOption={showPlatform} renderValue={showPlatform} />
           <Selector label="Genre" isLabelHidden placeholder="Any genre" options={options(genres.data, 'genre_id')}
             value={draft.genre} onChange={(value) => edit({ genre: value })} hasClear hasSearch width={220} />
           <Button type="submit" label="Search" variant="primary" />
