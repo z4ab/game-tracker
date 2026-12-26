@@ -15,7 +15,7 @@ import { ReviewForm } from '../components/ReviewForm.jsx'
 import { ReviewList } from '../components/ReviewList.jsx'
 import { SignInPrompt } from '../components/SignInPrompt.jsx'
 import { ErrorBanner, Loaded, Loading } from '../components/status.jsx'
-import { formatReleaseDate } from '../format.js'
+import { formatReleaseDate, platformName } from '../format.js'
 import { useLoad, useQuery } from '../hooks.js'
 import { NotFound } from './NotFound.jsx'
 
@@ -41,7 +41,7 @@ function About({ game }) {
         <ul>
           {game.platforms.map((p) => (
             <li key={p.platform_id}>
-              <Text>{p.name}: {p.release_date ? formatReleaseDate(p.release_date) : 'date to be announced'}</Text>
+              <Text>{platformName(p.name)}: {p.release_date ? formatReleaseDate(p.release_date) : 'date to be announced'}</Text>
             </li>
           ))}
         </ul>
