@@ -95,8 +95,8 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 | `GET /ready` | anyone | 200, or 503 if the database is unreachable or migrations are pending |
 | `GET /config` | anyone | `{registration_enabled, demo_enabled}` |
 | `GET /platforms`, `GET /genres` | anyone | `[{platform_id, name}]`, `[{genre_id, name}]` |
-| `GET /games?q=&limit=` | anyone | picker: `[{game_id, title, year\|null}]`, best matches first |
-| `GET /search?q=&platform=&genre=&page=` | anyone | `Page<Release>`, 50 per page. With `q`: exact title, then prefix, then contains |
+| `GET /games?q=&limit=` | anyone | picker: `[{game_id, title, year\|null}]`, in the order of `/search` with `q` |
+| `GET /search?q=&platform=&genre=&page=` | anyone | `Page<Release>`, 50 per page. Without `q`: most owned on Steam first (games with no owner count last), then title, then `game_id`. With `q`: exact title, then titles where a word starts with `q`, then other titles containing it; each group in the same order as without `q`. A word starts at the start of the title or after a space or `- ( [ / : "` |
 | `GET /upcoming?page=` | anyone | `Page<Release>`, 50 per page, undated last |
 | `GET /genres/{genre_id}/top?min_ratings=` | anyone | up to 10 `{game_id, title, average_rating, rating_count}`. `min_ratings` defaults to 3. An unknown genre gives `[]` |
 | `GET /games/{game_id}` | anyone | `{game_id, title, year, steam_app_id, platforms:[{platform_id,name,release_date}], genres:[{genre_id,name}], developers:[name], publishers:[name], average_rating\|null, rating_count, review_count}` |

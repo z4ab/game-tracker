@@ -1,4 +1,5 @@
 """The public, read-only game catalog."""
+from collections import Counter
 from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
@@ -11,6 +12,8 @@ PAGE_SIZE = 50
 REVIEW_PAGE_SIZE = 20
 # OFFSET reads everything it skips, so very deep pages are refused.
 MAX_PAGE = 200
+# A platform or genre with fewer games than this is where a search starts.
+NARROW = 20_000
 
 RELEASE_COLUMNS = "g.game_id, g.title, gp.platform_id, p.name AS platform, gp.release_date"
 
@@ -25,14 +28,29 @@ def page_of(rows, page, size=PAGE_SIZE):
     return {"results": rows[:size], "has_next": len(rows) > size and page < MAX_PAGE}
 
 
+# Most widely owned first. MySQL sorts NULL lowest, so games not on Steam come last.
+BY_OWNERS = "g.steam_owners_low DESC, g.title, g.game_id"
+# Reads games already in that order, so a LIMIT can stop early instead of sorting them all.
+IN_OWNER_ORDER = "FORCE INDEX (idx_game_popularity)"
+# What may stand before a word inside a title.
+WORD_BREAKS = (" ", "-", "(", "[", "/", ":", '"')
+
+
 def title_tiers(q):
-    """(condition, parameters) pairs that split the titles containing q into
-    exact matches, then titles starting with q, then the rest. No title is in two."""
+    """(index hint, condition, parameters) for each group of results, best first:
+    exact title, then a word starting with q, then q anywhere else. No title is in two.
+    Without q there is one group, of every game."""
+    if not q:
+        return [(IN_OWNER_ORDER, "TRUE", [])]
     escaped = like_escape(q)
     prefix, contains = escaped + "%", "%" + escaped + "%"
-    return [("g.title = %s AND g.title LIKE %s", [q, prefix]),
-            ("g.title LIKE %s AND g.title <> %s", [prefix, q]),
-            ("g.title LIKE %s AND g.title NOT LIKE %s", [contains, prefix])]
+    starts = [prefix] + ["%" + mark + prefix for mark in WORD_BREAKS]
+    word_start = "(" + " OR ".join(["g.title LIKE %s"] * len(starts)) + ")"
+    # The plain "contains" test comes first because it rejects most titles cheaply.
+    # LIKE, unlike REGEXP, ignores accents: "pokemon" finds "Pokémon".
+    return [("", "g.title = %s AND g.title LIKE %s", [q, prefix]),
+            (IN_OWNER_ORDER, f"g.title LIKE %s AND {word_start} AND g.title <> %s", [contains, *starts, q]),
+            (IN_OWNER_ORDER, f"g.title LIKE %s AND NOT {word_start}", [contains, *starts])]
 
 
 @router.get("/platforms")
@@ -45,75 +63,96 @@ def list_genres():
     return db.fetch_all("SELECT genre_id, name FROM genre ORDER BY name")
 
 
-# Game picker: exact title, then prefix, then contains. Within each, better known games
-# (more Steam owners) come first. year is the earliest release on any platform, to tell
-# apart games with the same title.
+# Game picker, in the same order as /search. year is the earliest release on any platform,
+# to tell apart games with the same title.
 @router.get("/games")
 def pick_games(q: str = Query(min_length=1, max_length=255), limit: int = Query(10, ge=1, le=50)):
     q = q.strip()
     if not q:
         return []
-    escaped = like_escape(q)
-    return db.fetch_all("""
-        SELECT m.game_id, m.title,
-               (SELECT YEAR(MIN(gp.release_date)) FROM game_platform gp
-                WHERE gp.game_id = m.game_id) AS year
-        FROM (SELECT g.game_id, g.title, g.steam_owners_low,
-                     CASE WHEN g.title = %s THEN 0 WHEN g.title LIKE %s THEN 1 ELSE 2 END AS match_rank
-              FROM game g
-              WHERE g.title LIKE %s
-              ORDER BY match_rank, g.steam_owners_low DESC, g.title, g.game_id
-              LIMIT %s) AS m
-        ORDER BY m.match_rank, m.steam_owners_low DESC, m.title, m.game_id""",
-        (q, escaped + "%", "%" + escaped + "%", limit))
-
-
-def matching_games(cur, q, platform, genre, limit):
-    """The first `limit` matching games in result order, each with its number of releases."""
-    on_platform = "" if platform is None else "AND gp.platform_id = %s"
-    platform_params = [] if platform is None else [platform]
-    genre_condition = "" if genre is None else """
-        AND EXISTS (SELECT 1 FROM game_genre gg WHERE gg.game_id = g.game_id AND gg.genre_id = %s)"""
-    genre_params = [] if genre is None else [genre]
     games = []
-    for condition, params in title_tiers(q) if q else [("TRUE", [])]:
-        # Each tier reads the title index in order and stops as soon as it has enough.
-        cur.execute(f"""
-            SELECT g.game_id,
-                   (SELECT COUNT(*) FROM game_platform gp
-                    WHERE gp.game_id = g.game_id {on_platform}) AS releases
-            FROM game g
-            WHERE {condition}
-              AND EXISTS (SELECT 1 FROM game_platform gp WHERE gp.game_id = g.game_id {on_platform})
-              {genre_condition}
-            ORDER BY g.title, g.game_id
-            LIMIT %s""",
-            platform_params + params + platform_params + genre_params + [limit - len(games)])
-        games += cur.fetchall()
-        if len(games) >= limit:
-            break
+    with db.cursor() as cur:
+        for index, condition, params in title_tiers(q):
+            cur.execute(f"""
+                SELECT g.game_id, g.title,
+                       (SELECT YEAR(MIN(gp.release_date)) FROM game_platform gp
+                        WHERE gp.game_id = g.game_id) AS year
+                FROM game g {index}
+                WHERE {condition}
+                ORDER BY {BY_OWNERS}
+                LIMIT %s""", [*params, limit - len(games)])
+            games += cur.fetchall()
+            if len(games) >= limit:
+                break
     return games
 
 
-# One row per game and platform. Sorting that whole join by title takes seconds, so this
-# first lists matching games in order, then reads rows only for the games on this page.
+def narrow_filter(cur, platform, genre):
+    """"platform" or "genre" if that filter leaves few enough games to start from, else None.
+    Reading games in result order is slow when almost all of them are filtered out."""
+    sizes = {}
+    for name, table, value in (("platform", "game_platform", platform), ("genre", "game_genre", genre)):
+        if value is not None:
+            cur.execute(f"""SELECT COUNT(*) AS n FROM
+                (SELECT 1 FROM {table} WHERE {name}_id = %s LIMIT %s) AS some_games""", (value, NARROW))
+            sizes[name] = cur.fetchone()["n"]
+    name = min(sizes, key=sizes.get, default=None)
+    return name if name and sizes[name] < NARROW else None
+
+
+def matching_releases(cur, q, platform, genre, limit):
+    """The game_id of each of the first `limit` matching releases, in result order."""
+    conditions, filter_params = ["gp.game_id = g.game_id"], []
+    if platform is not None:
+        conditions.append("gp.platform_id = %s")
+        filter_params.append(platform)
+    if genre is not None:
+        # At most one row per game, so the join repeats nothing.
+        conditions.append("gg.game_id = g.game_id AND gg.genre_id = %s")
+        filter_params.append(genre)
+    start = narrow_filter(cur, platform, genre)
+    game_ids = []
+    for index, condition, params in title_tiers(q):
+        # STRAIGHT_JOIN reads the tables in the order written. Starting from game in its
+        # index order stops at the limit; starting from a narrow filter sorts its few games.
+        # The index hint would make the join read all of game after a narrow filter.
+        game = "game g" if start else f"game g {index}"
+        releases, genres = "game_platform gp", "game_genre gg"
+        tables = {"platform": [releases, game, genres], "genre": [genres, game, releases],
+                  None: [game, genres, releases]}[start]
+        if genre is None:
+            tables.remove(genres)
+        cur.execute(f"""
+            SELECT STRAIGHT_JOIN g.game_id
+            FROM {" JOIN ".join(tables)}
+            WHERE {" AND ".join(conditions)} AND {condition}
+            ORDER BY {BY_OWNERS}
+            LIMIT %s""",
+            [*filter_params, *params, limit - len(game_ids)])
+        game_ids += [row["game_id"] for row in cur.fetchall()]
+        if len(game_ids) >= limit:
+            break
+    return game_ids
+
+
+# One row per game and platform. Sorting that whole join takes seconds, so this first
+# lists matching games in order, then reads rows only for the games on this page.
 @router.get("/search")
 def search(q: str = Query("", max_length=255), platform: int | None = None, genre: int | None = None,
            page: int = Query(1, ge=1, le=MAX_PAGE)):
     offset = (page - 1) * PAGE_SIZE
     end = offset + PAGE_SIZE + 1
     with db.cursor() as cur:
-        # Every game gives at least one row, so `end` games always cover the first `end` rows.
-        games = matching_games(cur, q.strip(), platform, genre, end)
+        # How many releases each game has, in result order. The last count may be cut short
+        # by the limit, which only happens to a game on or after this page.
+        releases = Counter(matching_releases(cur, q.strip(), platform, genre, end))
         position, skip, rows_before = {}, 0, 0
-        for game in games:
-            if rows_before >= end:
-                break
-            if rows_before + game["releases"] <= offset:
-                skip += game["releases"]
+        for game_id, count in releases.items():
+            if rows_before + count <= offset:
+                skip += count
             else:
-                position[game["game_id"]] = len(position)
-            rows_before += game["releases"]
+                position[game_id] = len(position)
+            rows_before += count
         if not position:
             return page_of([], page)
 
