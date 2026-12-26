@@ -70,10 +70,10 @@ export function Library({ user }) {
   const columns = [
     gameColumn,
     {
-      key: 'status', header: 'Status', width: 170,
+      key: 'status', header: 'Status', width: 190,
       renderCell: (e) => (
         <Selector label={`Status of ${e.title}`} isLabelHidden size="sm" variant="ghost" options={STATUS_OPTIONS}
-          value={e.status} isReadOnly={busy.includes(e.game_id)}
+          value={e.status} isReadOnly={busy.includes(e.game_id)} width={150}
           onChange={(status) => { if (status !== e.status) save(e, { status }) }} />
       ),
     },

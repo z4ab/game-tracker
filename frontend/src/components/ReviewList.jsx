@@ -20,15 +20,18 @@ export function ReviewList({ state, page, onPage }) {
             {results.map((r) => (
               <HStack key={r.user_id} gap={3} align="start">
                 <Avatar name={r.username} size="sm" />
-                <VStack gap={1}>
-                  <HStack gap={2} align="center" wrap="wrap">
-                    <Text weight="semibold">{r.username}</Text>
-                    {r.is_sample && <Badge label="Sample" />}
-                    {r.score != null && <Badge label={`${r.score}/10`} />}
-                    <Text type="supporting" color="secondary">{formatDate(r.created_at)}</Text>
-                  </HStack>
-                  {r.body && <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><Text color="secondary">{r.body}</Text></div>}
-                </VStack>
+                {/* minWidth lets a long unbroken word wrap instead of widening the page. */}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <VStack gap={1}>
+                    <HStack gap={2} align="center" wrap="wrap">
+                      <Text weight="semibold">{r.username}</Text>
+                      {r.is_sample && <Badge label="Sample" />}
+                      {r.score != null && <Badge label={`${r.score}/10`} />}
+                      <Text type="supporting" color="secondary">{formatDate(r.created_at)}</Text>
+                    </HStack>
+                    {r.body && <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><Text color="secondary">{r.body}</Text></div>}
+                  </VStack>
+                </div>
               </HStack>
             ))}
             {(page > 1 || has_next) && <Pager page={page} hasNext={has_next} onPage={onPage} summary={`Page ${page}`} />}

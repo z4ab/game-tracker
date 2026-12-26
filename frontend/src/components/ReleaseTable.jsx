@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Link } from '@astryxdesign/core/Link'
-import { Table } from '@astryxdesign/core/Table'
+import { proportional, Table } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
 import { formatDate } from '../format.js'
@@ -26,6 +26,8 @@ export function Pager({ page, hasNext, onPage, summary }) {
 export const gameColumn = {
   key: 'title',
   header: 'Title',
+  // Keeps titles readable on a phone: the table scrolls sideways instead of squeezing them.
+  width: proportional(2, { minWidth: 160 }),
   renderCell: (r) => <Link href={`/games/${r.game_id}`}>{r.title}</Link>,
 }
 

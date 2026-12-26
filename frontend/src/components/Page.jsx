@@ -8,7 +8,8 @@ import { useEffect } from 'react'
 export function Page({ title, description, actions, children }) {
   useEffect(() => { document.title = `${title} · Game Tracker` }, [title])
   return (
-    <Layout
+    // height="auto" lets the header scroll away: on a phone it would otherwise fill a third of the screen.
+    <Layout height="auto"
       header={
         <LayoutHeader hasDivider padding={4}>
           <HStack justify="between" align="center" gap={4} wrap="wrap">
