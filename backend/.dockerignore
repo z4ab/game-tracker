@@ -1,0 +1,8 @@
+# Only what the image copies.
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.pytest_cache/
+tests/
+.env
+.env.*
