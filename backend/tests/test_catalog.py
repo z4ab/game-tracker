@@ -1,5 +1,8 @@
 from datetime import date
 
+import pytest
+
+from app.routers import catalog as catalog_router
 from app.routers.catalog import MAX_PAGE
 
 
@@ -32,50 +35,98 @@ def test_search_release_shape(client, catalog):
         {"game_id": 1, "title": "Alpha Quest", "platform_id": 2, "platform": "Switch", "release_date": "2018-03-02"}]}
 
 
-def test_search_ranks_exact_then_prefix_then_contains(client, make):
+def owned(count):
+    return {} if count is None else {"steam_owners_low": count, "steam_owners_high": count}
+
+
+def test_search_without_text_lists_the_most_owned_first(client, make):
     pc = make.platform("PC")
-    for title in ["A Night in Doom", "Doom II", "Doom", "Doom 64", "Zed Doom", "Other"]:
+    # Ties go by title, then game_id. Games without an owner count come last, even behind 0.
+    for game_id, title, owners in [(1, "_____", None), (2, "Alpha", None), (3, "Nobody", 0), (4, "Zulu", 500),
+                                   (5, "Mike", 500), (6, "Hit", 9000), (8, "Twin", 500), (7, "Twin", 500)]:
+        make.game(title, {pc: None}, game_id=game_id, **owned(owners))
+    rows = client.get("/api/search").json()["results"]
+    assert [r["game_id"] for r in rows] == [6, 5, 7, 8, 4, 3, 1, 2]
+
+
+def test_search_ranks_exact_then_word_start_then_contains(client, make):
+    pc = make.platform("PC")
+    for title, owners in [("Doom", None), ("Doom II", None), ("Doom 64", 5), ("A Night in Doom", 50),
+                          ("Zed (Doom)", None), ("Anti-Doom", 7), ("Vroomdoom", 9999), ("Superdoom", None),
+                          ("Other", 10000)]:
+        make.game(title, {pc: None}, **owned(owners))
+    expected = ["Doom",
+                "A Night in Doom", "Anti-Doom", "Doom 64", "Doom II", "Zed (Doom)",
+                "Vroomdoom", "Superdoom"]
+    assert titles(client.get("/api/search", params={"q": " doom "})) == expected
+    assert titles(client.get("/api/games", params={"q": " doom "})) == expected
+    assert titles(client.get("/api/games", params={"q": "doom", "limit": 3})) == expected[:3]
+
+
+def test_search_ignores_accents_in_every_group(client, make):
+    pc = make.platform("PC")
+    for title in ["Pokémon", "Pokémon Red", "Hey You, Pokémon!", "Superpokémon"]:
         make.game(title, {pc: None})
-    assert titles(client.get("/api/search", params={"q": " doom "})) == [
-        "Doom", "Doom 64", "Doom II", "A Night in Doom", "Zed Doom"]
+    for path in ("/api/search", "/api/games"):
+        assert titles(client.get(path, params={"q": "pokemon"})) == [
+            "Pokémon", "Hey You, Pokémon!", "Pokémon Red", "Superpokémon"]
 
 
-def test_picker_ranks_by_match_then_popularity(client, make):
+def test_picker_orders_like_search(client, make):
     pc = make.platform("PC")
     make.game("Portal Stories", {pc: date(2015, 1, 1)})
-    make.game("Portal Knights", {pc: date(2017, 1, 1)}, steam_owners_low=500, steam_owners_high=600)
+    make.game("Portal Knights", {pc: date(2017, 1, 1)}, **owned(500))
     make.game("Portal", {pc: date(2007, 10, 9)})
-    make.game("Mind Portal", steam_owners_low=900, steam_owners_high=999)
+    make.game("Mind Portal", **owned(900))
     games = client.get("/api/games", params={"q": "portal"}).json()
-    assert [g["title"] for g in games] == ["Portal", "Portal Knights", "Portal Stories", "Mind Portal"]
-    assert [g["year"] for g in games] == [2007, 2017, 2015, None]
+    assert [g["title"] for g in games] == ["Portal", "Mind Portal", "Portal Knights", "Portal Stories"]
+    assert [g["year"] for g in games] == [2007, None, 2017, 2015]
     assert len(client.get("/api/games", params={"q": "portal", "limit": 2}).json()) == 2
     assert client.get("/api/games", params={"q": "  "}).json() == []
     assert client.get("/api/games").status_code == 422
     assert client.get("/api/games", params={"q": "a", "limit": 51}).status_code == 422
 
 
-def test_search_pages_have_no_gaps_or_duplicates(client, make):
+# A search starts from the platform or genre when it matches few games, and otherwise reads
+# games in result order. NARROW = 0 forces the second way on the small test data.
+@pytest.fixture(params=[catalog_router.NARROW, 0], ids=["from-filter", "in-owner-order"])
+def narrow(request, monkeypatch):
+    monkeypatch.setattr(catalog_router, "NARROW", request.param)
+
+
+def test_search_pages_have_no_gaps_or_duplicates(client, make, narrow):
     pc, mac, switch = make.platform("PC"), make.platform("Mac"), make.platform("Switch")
-    expected = set()
-    # Many identical titles and a varying number of releases, so pages split games.
-    for i in range(70):
+    genre = make.genre("Any")
+    games = {}  # game_id: (group when searching "same", owners, title, releases)
+    # Many identical titles and owner counts and a varying number of releases, so pages
+    # split games and both kinds of tie cross page boundaries.
+    for i in range(90):
+        group = i % 3 if i > 20 else 0
+        title = ["Same", "The Same", "Notsame"][group]
+        owners = [None, 100, 100, 200, 300][i % 5]
         platforms = dict(list({pc: date(2000, 1, 1), mac: None, switch: date(2000, 1, 1)}.items())[:1 + i % 3])
-        game_id = make.game(["Same", "Same Again", "The Same"][i % 3 if i > 40 else 0], platforms)
-        expected |= {(game_id, p) for p in platforms}
-    make.game("Same without any release")
+        game_id = make.game(title, platforms, [genre], **owned(owners))
+        games[game_id] = (group, owners, title, set(platforms))
+    make.game("Same without any release", genres=[genre], **owned(999))
 
-    for params in ({}, {"q": "same"}):
+    def keys_of(rows):
+        return [(r["game_id"], r["platform_id"]) for r in rows]
+
+    def expected(wanted, by_group):
+        order = sorted(games, key=lambda i: (games[i][0] if by_group else 0, games[i][1] is None,
+                                             -(games[i][1] or 0), games[i][2], i))
+        return [i for i in order if games[i][3] & wanted]
+
+    for params, wanted in [({}, {pc, mac, switch}), ({"q": "same"}, {pc, mac, switch}),
+                           ({"q": "same", "genre": genre}, {pc, mac, switch}),
+                           ({"platform": mac}, {mac}), ({"q": "same", "platform": mac, "genre": genre}, {mac})]:
         rows = all_pages(client, "/api/search", **params)
-        keys = [(r["game_id"], r["platform_id"]) for r in rows]
-        assert len(keys) == len(set(keys)) == len(expected) > 100
-        assert set(keys) == expected
-        assert client.get("/api/search", params={**params, "page": 2}).json()["results"] == rows[50:100]
-    rank = {"Same": 0, "Same Again": 1, "The Same": 2}
-    assert [rank[r["title"]] for r in rows] == sorted(rank[r["title"]] for r in rows)
-
-    only_mac = all_pages(client, "/api/search", platform=mac)
-    assert {(r["game_id"], r["platform_id"]) for r in only_mac} == {k for k in expected if k[1] == mac}
+        keys = keys_of(rows)
+        assert len(keys) == len(set(keys))
+        assert set(keys) == {(i, p) for i, game in games.items() for p in game[3] & wanted}
+        assert list(dict.fromkeys(i for i, _ in keys)) == expected(wanted, "q" in params)
+        if len(rows) > 50:
+            assert client.get("/api/search", params={**params, "page": 2}).json()["results"] == rows[50:100]
     assert client.get("/api/search", params={"page": 9}).json() == {"results": [], "has_next": False}
 
 
@@ -97,7 +148,7 @@ def test_like_wildcards_are_literal(client, make):
     assert titles(client.get("/api/search", params={"q": "' OR 1=1 --"})) == []
 
 
-def test_search_filters(client, catalog):
+def test_search_filters(client, catalog, narrow):
     def found(**params):
         return [(r["title"], r["platform"]) for r in client.get("/api/search", params=params).json()["results"]]
 

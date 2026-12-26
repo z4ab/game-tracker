@@ -31,6 +31,16 @@ describe('search state', () => {
     await waitFor(() => expect(box.value).toBe(''))
   })
 
+  it('says how the list is ordered, with and without a title', async () => {
+    mockApi(null)
+    const user = renderApp('/')
+    expect(await screen.findByText(/^Most owned on Steam first/)).toBeTruthy()
+    await user.type(screen.getByRole('textbox', { name: 'Title' }), 'zelda')
+    expect(screen.getByText(/^Most owned on Steam first/)).toBeTruthy()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText(/^Best title matches first/)).toBeTruthy()
+  })
+
   it('ignores a slow answer to an older search', async () => {
     let finish
     mockApi(null, {
