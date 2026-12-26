@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { alice, findAlert, mockApi, renderApp, reply } from './app.jsx'
+import { onAPhone } from './narrow.js'
 
 const entry = { game_id: 7, title: 'Outer Wilds', status: 'playing', hours_played: 5, added_at: '2025-01-02T10:00:00Z' }
 const writes = (calls) => calls.filter((c) => c.method !== 'GET')
@@ -63,5 +64,20 @@ describe('library', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Outer Wilds' })).toBeNull())
     expect(writes(calls)).toMatchObject([{ method: 'DELETE', path: '/me/library/7' }])
+  })
+})
+
+describe('library on a phone', () => {
+  it('puts the controls under the title, and they still save', async () => {
+    onAPhone()
+    const calls = mockApi(alice, { 'GET /me/library': [entry], 'PUT /me/library/7': null })
+    const user = renderApp('/library')
+    const hours = await hoursBox()
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Game'])
+    expect(screen.getByRole('button', { name: 'Remove Outer Wilds' })).toBeTruthy()
+    await user.clear(hours)
+    await user.type(hours, '9{Enter}')
+    await waitFor(() => expect(writes(calls)).toHaveLength(1))
+    expect(writes(calls)[0].body.hours_played).toBe(9)
   })
 })

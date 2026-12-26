@@ -1,16 +1,18 @@
 import { Badge } from '@astryxdesign/core/Badge'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { HStack } from '@astryxdesign/core/HStack'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Table } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
+import { VStack } from '@astryxdesign/core/VStack'
 import { useRef, useState } from 'react'
 import { api } from '../api.js'
 import { ConfirmButton } from '../components/ConfirmButton.jsx'
 import { GamePicker } from '../components/GamePicker.jsx'
 import { HoursInput } from '../components/HoursInput.jsx'
 import { Page } from '../components/Page.jsx'
-import { gameColumn } from '../components/ReleaseTable.jsx'
+import { gameColumn, useNarrow } from '../components/ReleaseTable.jsx'
 import { Announce, ErrorBanner, Loaded } from '../components/status.jsx'
 import { capitalize, formatDate, STATUS_OPTIONS, STATUSES } from '../format.js'
 import { useLoad, useQuery } from '../hooks.js'
@@ -21,6 +23,7 @@ export function Library({ user }) {
   const library = useLoad('library', (signal) => api('/me/library', { signal }))
   const [error, setError] = useState(null)
   const [done, setDone] = useState('')
+  const narrow = useNarrow()
   const [busy, setBusy] = useState([]) // game ids with a write in flight
   const inFlight = useRef(new Set())
 
@@ -67,7 +70,7 @@ export function Library({ user }) {
   const count = (s) => entries.filter((e) => e.status === s).length
   const shown = tab === 'all' ? entries : entries.filter((e) => e.status === tab)
 
-  const columns = [
+  const wide = [
     gameColumn,
     {
       key: 'status', header: 'Status', width: 190,
@@ -96,6 +99,30 @@ export function Library({ user }) {
       ),
     },
   ]
+
+  // On a phone, one cell holds the title with its controls under it.
+  const [title, status, hours, added, actions] = wide
+  const columns = !narrow ? wide : [{
+    ...title,
+    header: 'Game',
+    renderCell: (e) => (
+      <VStack gap={2}>
+        {title.renderCell(e)}
+        <HStack gap={2} align="center" wrap="wrap">
+          {status.renderCell(e)}
+          <HStack gap={1} align="center">
+            <div style={{ width: 110 }}>{hours.renderCell(e)}</div>
+            {/* The field's own label already says hours. */}
+            <span aria-hidden="true"><Text color="secondary">hours</Text></span>
+          </HStack>
+        </HStack>
+        <HStack gap={2} justify="between" align="center" wrap="wrap">
+          <HStack gap={1}><Text color="secondary">Added</Text>{added.renderCell(e)}</HStack>
+          {actions.renderCell(e)}
+        </HStack>
+      </VStack>
+    ),
+  }]
 
   return (
     <Page title="Your library" actions={<GamePicker />}
