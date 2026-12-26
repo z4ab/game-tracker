@@ -198,31 +198,13 @@ Try a restore once before you need one.
 
 ## Forgotten passwords
 
-The app has no email, so it cannot send reset links, and there is no reset command. A logged-in user can change their password in the app.
-
-As the operator you can set a new password directly. First make sure the person asking really owns the account. This asks for the username and the new password, and ends that account's sessions:
+The app has no email, so it cannot send reset links. A logged-in user can change their password in the app. For someone who cannot log in, first make sure the person asking really owns the account, then set a new password as the operator:
 
 ```bash
-docker compose exec api python -c '
-import getpass
-from app import db
-from app.config import load_settings
-from app.security import hash_password
-
-name = input("Username: ")
-new = getpass.getpass("New password (8 to 128 characters): ")
-if not 8 <= len(new) <= 128:
-    raise SystemExit("Not changed: use 8 to 128 characters.")
-with db.connect(load_settings()) as conn, conn.cursor() as cur:
-    cur.execute("SELECT user_id FROM app_user WHERE username = %s AND password_hash IS NOT NULL AND NOT is_demo", (name,))
-    row = cur.fetchone()
-    if not row:
-        raise SystemExit("No such account.")
-    cur.execute("UPDATE app_user SET password_hash = %s WHERE user_id = %s", (hash_password(new), row["user_id"]))
-    cur.execute("DELETE FROM user_session WHERE user_id = %s", (row["user_id"],))
-print("Password changed.")
-'
+docker compose exec api python -m app.cli set-password <username>
 ```
+
+It asks for the new password twice without showing it, applies the same rules as registration and logs that account out everywhere. It refuses the sample users and the demo account. From a script, add `-T` after `exec` and send the password as one line on standard input; keep it out of your shell history.
 
 Give the user the temporary password over a channel you trust, and ask them to change it.
 
