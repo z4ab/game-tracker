@@ -42,6 +42,7 @@ export function AuthProvider({ children }) {
     error: user === undefined ? me.error : undefined,
     retry: () => { me.reload(); config.reload() },
     config: config.data,
+    configError: config.error,
   }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

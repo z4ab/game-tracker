@@ -78,7 +78,7 @@ function Mine({ gameId, title, onReviewChanged }) {
           <LibrarySection gameId={gameId} title={title} entry={entry} onChanged={mine.reload} />
           {user.is_demo
             ? <Banner status="info" title="The demo account can't write reviews" collapsible={false}
-                description="Visitors share it. Create your own account to post a review." />
+                description="Visitors share it. Log out and use your own account to post a review." />
             : <ReviewForm gameId={gameId} review={review} onChanged={() => { mine.reload(); onReviewChanged() }} />}
         </VStack>
       )}

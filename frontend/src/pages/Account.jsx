@@ -29,7 +29,7 @@ function validate(isNew, username, password) {
 
 // Log in and register share everything but their rules.
 function Account({ isNew }) {
-  const { user, config, login, register, demo } = useAuth()
+  const { user, config, configError, retry, login, register, demo } = useAuth()
   const [params] = useSearchParams()
   const next = safeNext(params.get('next'))
   const { run, pending, error } = useAction()
@@ -71,6 +71,7 @@ function Account({ isNew }) {
               </VStack>
             </form>
           )}
+        <ErrorBanner error={configError} onRetry={retry} />
         {config?.demo_enabled && (
           <VStack gap={1}>
             <Button label="Try the demo account" isLoading={pending} onClick={() => { setInvalid({}); run(demo) }} />
