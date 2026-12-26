@@ -12,5 +12,6 @@ COPY --from=build /app/dist /srv
 EXPOSE 80 443 443/udp
 
 # A private listener, because the public site only answers for SITE_ADDRESS.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+# Checked every 2 s while starting (the default is 5 s), so that `up` finishes sooner.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=2s --retries=3 \
   CMD ["wget", "-qO", "/dev/null", "http://127.0.0.1:8081/"]

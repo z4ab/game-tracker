@@ -14,7 +14,8 @@ COPY migrations ./migrations
 USER app
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+# Checked every 2 s while starting (the default is 5 s): the web container waits for this.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=2s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
 
 # X-Forwarded-For is only believed from the addresses in FORWARDED_ALLOW_IPS
