@@ -1,0 +1,5 @@
+# These run inside Linux containers, so a Windows checkout must not add CR.
+*.sh text eol=lf
+Caddyfile text eol=lf
+Dockerfile text eol=lf
+.env.example text eol=lf
