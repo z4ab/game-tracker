@@ -1,0 +1,37 @@
+# Only MySQL, for running the API and Vite directly on this computer:
+#   docker compose -f docker-compose.dev.yml up -d
+# The credentials are for development. Match them with:
+#   DB_PASSWORD=dev-only-password (other DB_* settings are the defaults), COOKIE_SECURE=false
+name: gametracker-dev
+
+services:
+  db:
+    image: mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_DATABASE: gametracker
+      MYSQL_USER: gametracker
+      MYSQL_PASSWORD: dev-only-password
+      MYSQL_ROOT_PASSWORD: dev-only-root-password
+    ports:
+      # Loopback only. Set DEV_DB_PORT (and DB_PORT for the API) if 3306 is taken.
+      - "127.0.0.1:${DEV_DB_PORT:-3306}:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysql", "-h", "127.0.0.1", "-ugametracker", "-pdev-only-password", "-e", "SELECT 1", "gametracker"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  db-data:

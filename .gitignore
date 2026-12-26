@@ -9,3 +9,8 @@ Maiyya_CS348_F26_Project_Description.pdf
 # Raw API pulls (regenerate with scripts/, see README)
 data/raw/igdb/
 data/raw/steam/
+.env.*
+!.env.example
+
+# Database dumps written by the backup service
+backups/
