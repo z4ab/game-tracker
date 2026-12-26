@@ -67,12 +67,29 @@ function AccountMenu() {
 function useFocusOnNavigation(pathname) {
   const previous = useRef(pathname)
   useEffect(() => {
-    if (previous.current === pathname) return
+    if (previous.current === pathname) return undefined
     previous.current = pathname
-    const heading = document.querySelector('[role="main"] h1, main h1')
-    if (!heading) return
-    heading.tabIndex = -1
-    heading.focus()
+    const focus = () => {
+      const heading = document.querySelector('[role="main"] h1, main h1')
+      if (!heading) return
+      heading.tabIndex = -1
+      heading.focus()
+    }
+    if (!document.querySelector('dialog[open]')) {
+      focus()
+      return undefined
+    }
+    // The mobile menu is still open: the page behind it cannot take focus, and the menu hands
+    // focus back to its button as it closes. So wait until it has closed.
+    let timer
+    const wait = (triesLeft) => {
+      timer = setTimeout(() => {
+        if (document.querySelector('dialog[open]') && triesLeft > 0) wait(triesLeft - 1)
+        else timer = setTimeout(focus, 100)
+      }, 100)
+    }
+    wait(20)
+    return () => clearTimeout(timer)
   }, [pathname])
 }
 
