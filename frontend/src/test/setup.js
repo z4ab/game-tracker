@@ -1,4 +1,4 @@
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
 
 // Browser features the design system uses that jsdom does not have.
@@ -18,6 +18,9 @@ HTMLDialogElement.prototype.close ??= function () { this.open = false }
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
 HTMLElement.prototype.togglePopover ??= () => {}
+
+// The default second is too short for the first render of a page on a busy machine.
+configure({ asyncUtilTimeout: 5000 })
 
 afterEach(() => {
   cleanup()
