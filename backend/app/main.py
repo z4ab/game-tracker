@@ -7,9 +7,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from . import db, errors
+from . import db, errors, security
 from .config import load_settings
-from .routers import catalog, health
+from .routers import auth, catalog, health, me
 
 log = logging.getLogger("app")
 
@@ -75,8 +75,9 @@ def create_app(settings=None):
                   openapi_url="/api/openapi.json" if docs else None)
     app.state.settings = settings
     errors.install(app)
-    app.add_middleware(RequestLog)
-    for router in (health.router, catalog.router):
+    app.add_middleware(security.OriginCheck, public_origin=settings.public_origin)
+    app.add_middleware(RequestLog)  # added last, so it is outermost and logs refusals too
+    for router in (health.router, catalog.router, auth.router, me.router):
         app.include_router(router, prefix="/api")
     return app
 
