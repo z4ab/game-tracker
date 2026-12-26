@@ -4,9 +4,9 @@ import { HStack } from '@astryxdesign/core/HStack'
 import { Spinner } from '@astryxdesign/core/Spinner'
 
 // role="alert" makes screen readers read an error as soon as it appears.
-export const ErrorBanner = ({ error, onRetry }) => error && (
+export const ErrorBanner = ({ error, onRetry, retryLabel = 'Try again' }) => error && (
   <Banner status="error" role="alert" title={error.message ?? error} collapsible={false}
-    endContent={onRetry && <Button label="Try again" size="sm" onClick={onRetry} />} />
+    endContent={onRetry && <Button label={retryLabel} size="sm" onClick={onRetry} />} />
 )
 
 export const Loading = ({ label = 'Loading' }) => (
