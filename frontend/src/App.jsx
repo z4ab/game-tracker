@@ -69,7 +69,7 @@ function useFocusOnNavigation(pathname) {
   useEffect(() => {
     if (previous.current === pathname) return
     previous.current = pathname
-    const heading = document.querySelector('main h1')
+    const heading = document.querySelector('[role="main"] h1, main h1')
     if (!heading) return
     heading.tabIndex = -1
     heading.focus()
