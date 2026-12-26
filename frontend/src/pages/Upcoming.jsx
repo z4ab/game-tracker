@@ -21,14 +21,24 @@ export function Upcoming() {
   const skip = (mine && !user) || (!params.has('tab') && waiting)
   const releases = useLoad(skip ? null : `${mine ? user.user_id : ''}:${path}`, (signal) => api(path, { signal }))
 
+  // A new account has no platforms, and "nothing upcoming" would not say why the list is empty.
+  const chosen = useLoad(mine && user ? `my-platforms:${user.user_id}` : null, (signal) => api('/me/platforms', { signal }))
+
   function content() {
+    if (mine && chosen.data?.platform_ids.length === 0) {
+      return (
+        <EmptyState title="You haven't chosen any platforms" headingLevel={2}
+          description="“For you” lists upcoming releases on your platforms, so it is empty until you choose some."
+          actions={<Link href="/settings">Choose your platforms</Link>} />
+      )
+    }
     if (!skip) {
       return (
         <ReleaseTable state={releases} page={page} onPage={(n) => update({ page: n === 1 ? null : n })} undated="TBA"
           empty={mine
             ? <EmptyState title="No upcoming releases for you" isCompact
-                description="Choose your platforms in Settings to fill this list."
-                actions={<Link href="/settings">Choose platforms</Link>} />
+                description="Nothing is coming to your platforms that is not already in your library."
+                actions={<Link href="/settings">Change platforms</Link>} />
             : <EmptyState title="No upcoming releases" isCompact />} />
       )
     }
