@@ -22,7 +22,8 @@ fi
 
 # Everything runs in throwaway backup containers, which can see ./backups even
 # when its files belong to root.
-in_backup() { docker compose run --rm --no-deps -T --entrypoint bash "$@"; }
+# /dev/null: compose would otherwise swallow the answer to the question below.
+in_backup() { docker compose run --rm --no-deps -T --entrypoint bash "$@" </dev/null; }
 
 docker compose up -d --wait db
 # Check the dump before touching anything.
@@ -30,7 +31,7 @@ in_backup backup -c "gzip -t /backups/$file && zcat /backups/$file | tail -n 1 |
   || { echo "backups/$file is missing or incomplete; nothing changed." >&2; exit 1; }
 
 if [[ ${2:-} != --yes ]]; then
-  read -rp "This replaces ALL current data with backups/$file. Type 'restore' to go on: " answer
+  read -rp "This replaces ALL current data with backups/$file. Type 'restore' to go on: " answer || answer=
   [[ $answer == restore ]] || { echo "Cancelled; nothing changed." >&2; exit 1; }
 fi
 
@@ -38,7 +39,7 @@ docker compose stop api maintenance backup
 
 if [[ ${SKIP_SAFETY_BACKUP:-} != 1 ]]; then
   # KEEP_DAYS=0 deletes nothing, so the dump being restored cannot be pruned.
-  docker compose run --rm --no-deps -T -e BACKUP_KEEP_DAYS=0 backup once
+  docker compose run --rm --no-deps -T -e BACKUP_KEEP_DAYS=0 backup once </dev/null
 fi
 
 # Dropping first removes tables added after the dump was taken.
@@ -53,5 +54,5 @@ if ! in_backup backup -c '
 fi
 
 # `up` runs setup again, which applies any migrations newer than the dump.
+echo "Restored backups/$file. Starting the site."
 docker compose up -d
-echo "Restored backups/$file"
