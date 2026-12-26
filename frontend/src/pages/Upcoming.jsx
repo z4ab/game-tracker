@@ -1,3 +1,4 @@
+import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Link } from '@astryxdesign/core/Link'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
@@ -29,7 +30,7 @@ export function Upcoming() {
       return (
         <EmptyState title="You haven't chosen any platforms" headingLevel={2}
           description="“For you” lists upcoming releases on your platforms, so it is empty until you choose some."
-          actions={<Link href="/settings">Choose your platforms</Link>} />
+          actions={<Button label="Choose your platforms" variant="primary" href="/settings" />} />
       )
     }
     if (!skip) {
