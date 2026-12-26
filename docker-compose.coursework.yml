@@ -1,4 +1,9 @@
-# MySQL 8 for the app: database cs348, user cs348_app. Start with `docker compose up -d`.
+# The original CS 348 coursework database, kept for the scripts in sql/. It is not the deployable app.
+# MySQL 8 for the coursework: database cs348, user cs348_app.
+# Start with `docker compose -f docker-compose.coursework.yml up -d`.
+
+# Explicit name so its volumes never mix with those of the production or dev stacks.
+name: cs348-coursework
 services:
   mysql:
     image: mysql:8.0
