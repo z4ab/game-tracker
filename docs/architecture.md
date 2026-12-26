@@ -56,6 +56,8 @@ docker-compose.yml, docker-compose.dev.yml, .env.example
 | `SITE_ADDRESS` | `http://localhost` | Caddy site address. A domain name turns on HTTPS |
 | `HTTP_PORT` `HTTPS_PORT` | `80` `443` | Published by Compose |
 | `BACKUP_KEEP_DAYS` | `14` | |
+| `DB_ROOT_PASSWORD` | (required) | Compose only: MySQL's root password |
+| `PROXY_SUBNET_PREFIX` | `172.30.117` | Compose only: fixed network, so the API can trust `X-Forwarded-For` from Caddy alone |
 
 ## Commands
 
@@ -102,8 +104,8 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 | `POST /auth/login` `{username, password}` | anyone | `{user}`. 401 "Wrong username or password" for every failure, in similar time |
 | `POST /auth/demo` | anyone | `{user}`, or 404 if the demo is off |
 | `POST /auth/logout` | anyone | 204 |
-| `POST /auth/password` `{current_password, new_password}` | user | 204; ends the user's other sessions |
-| `DELETE /me` `{password}` | user | 204; deletes the account and its data |
+| `POST /auth/password` `{current_password, new_password}` | user | 204; ends the user's other sessions. A wrong password is 422 with `fields.current_password` |
+| `DELETE /me` `{password}` | user | 204; deletes the account and its data. A wrong password is 422 with `fields.password` |
 | `GET /me/platforms`, `PUT /me/platforms` `{platform_ids}` | user | `{platform_ids: [..]}` |
 | `GET /me/upcoming?page=` | user | `Page<Release>` on the user's platforms, minus games in their library |
 | `GET /me/library` | user | `[{game_id, title, status, hours_played, added_at}]`, newest first |
