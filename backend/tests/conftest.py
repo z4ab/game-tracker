@@ -22,7 +22,7 @@ from app.main import create_app
 from app.migrate import migrate
 
 # Children first, so plain DELETEs satisfy the foreign keys.
-TABLES = ["auth_attempt", "user_session", "review", "library_entry", "user_platform", "app_user",
+TABLES = ["maintenance_run", "auth_attempt", "user_session", "review", "library_entry", "user_platform", "app_user",
           "game_company", "game_genre", "game_platform", "company", "genre", "platform", "game"]
 
 
