@@ -1,8 +1,11 @@
 """Password hashing, sessions, current-user dependencies, the origin check and rate limits."""
 import hashlib
 import ipaddress
+import math
 import secrets
 import threading
+import time
+from collections import OrderedDict
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -129,6 +132,51 @@ def check_password(request, kind, username, stored_hash, password):
     if correct:
         forget_attempt(attempt_id)
     return correct
+
+
+# Request throttle for the public catalog
+
+class Throttle:
+    """A token bucket per address: `limit` requests at once, refilled over `window` seconds.
+
+    Kept in memory, so each worker counts by itself. At most `max_keys` addresses are
+    remembered; the one unseen for longest is forgotten first.
+    """
+
+    def __init__(self, limit=120, window=60, max_keys=10_000, clock=time.monotonic):
+        self.limit = limit
+        self.rate = limit / window
+        self.max_keys = max_keys
+        self.clock = clock
+        self.buckets = OrderedDict()  # key: (tokens, when they were counted)
+        self.lock = threading.Lock()
+
+    def wait(self, key):
+        """0 if a request may go ahead now, else the seconds until one may."""
+        with self.lock:
+            now = self.clock()
+            tokens, then = self.buckets.pop(key, (self.limit, now))
+            tokens = min(self.limit, tokens + (now - then) * self.rate)
+            wait = 0 if tokens >= 1 else math.ceil((1 - tokens) / self.rate)
+            self.buckets[key] = (tokens if wait else tokens - 1, now)
+            if len(self.buckets) > self.max_keys:
+                self.buckets.popitem(last=False)
+        return wait
+
+    def clear(self):
+        with self.lock:
+            self.buckets.clear()
+
+
+public_throttle = Throttle()
+
+
+# async, so that it costs no trip to the thread pool.
+async def throttle_public(request: Request):
+    wait = public_throttle.wait(client_ip(request))
+    if wait:
+        raise HTTPException(429, f"Too many requests. Try again in {wait} second{'s' if wait > 1 else ''}.",
+                            {"Retry-After": str(wait)})
 
 
 # Sessions

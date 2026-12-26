@@ -1,12 +1,16 @@
 """The public, read-only game catalog."""
-from collections import Counter
+import threading
+import time
+from collections import Counter, OrderedDict
 from datetime import date
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .. import db
+from .. import db, security
 
 router = APIRouter()
+# For the lists that cost the most to read, which a script could otherwise ask for endlessly.
+THROTTLED = [Depends(security.throttle_public)]
 
 PAGE_SIZE = 50
 REVIEW_PAGE_SIZE = 20
@@ -65,7 +69,7 @@ def list_genres():
 
 # Game picker, in the same order as /search. year is the earliest release on any platform,
 # to tell apart games with the same title.
-@router.get("/games")
+@router.get("/games", dependencies=THROTTLED)
 def pick_games(q: str = Query(min_length=1, max_length=255), limit: int = Query(10, ge=1, le=50)):
     q = q.strip()
     if not q:
@@ -137,7 +141,7 @@ def matching_releases(cur, q, platform, genre, limit):
 
 # One row per game and platform. Sorting that whole join takes seconds, so this first
 # lists matching games in order, then reads rows only for the games on this page.
-@router.get("/search")
+@router.get("/search", dependencies=THROTTLED)
 def search(q: str = Query("", max_length=255), platform: int | None = None, genre: int | None = None,
            page: int = Query(1, ge=1, le=MAX_PAGE)):
     offset = (page - 1) * PAGE_SIZE
@@ -189,13 +193,40 @@ def upcoming_releases(page, condition="gp.release_date > CURDATE() OR gp.release
     return page_of(rows, page)
 
 
-@router.get("/upcoming")
+@router.get("/upcoming", dependencies=THROTTLED)
 def upcoming(page: int = Query(1, ge=1, le=MAX_PAGE)):
     return upcoming_releases(page)
 
 
-@router.get("/genres/{genre_id}/top")
-def top_of_genre(genre_id: int, min_ratings: int = Query(3, ge=1)):
+# Ranking a genre averages every review, so results are kept for a while.
+TOP_TTL = 60
+TOP_CACHE_SIZE = 256  # the client chooses the key
+TOP_WAIT = 10
+top_cache = OrderedDict()  # (genre_id, min_ratings): (expires, rows), least recently used first
+top_cache_lock = threading.Lock()
+# One ranking at a time in each worker: simultaneous ones would take the CPU and the database
+# connections that other requests need, often to compute the same thing.
+top_compute_lock = threading.Lock()
+
+
+def cached_top(key):
+    with top_cache_lock:
+        entry = top_cache.get(key)
+        if entry is None or entry[0] <= time.monotonic():
+            return None
+        top_cache.move_to_end(key)
+        return entry[1]
+
+
+def cache_top(key, rows):
+    with top_cache_lock:
+        top_cache[key] = (time.monotonic() + TOP_TTL, rows)
+        top_cache.move_to_end(key)
+        if len(top_cache) > TOP_CACHE_SIZE:
+            top_cache.popitem(last=False)
+
+
+def rank_genre(genre_id, min_ratings):
     # Averaging every game first, straight from the index, is far faster than joining the
     # genre's games to their reviews and grouping by title.
     return db.fetch_all("""
@@ -208,6 +239,26 @@ def top_of_genre(genre_id: int, min_ratings: int = Query(3, ge=1)):
           JOIN game g ON g.game_id = t.game_id
         ORDER BY t.average_rating DESC, t.rating_count DESC, g.title, g.game_id
         LIMIT 10""", (min_ratings, genre_id))
+
+
+@router.get("/genres/{genre_id}/top", dependencies=THROTTLED)
+def top_of_genre(genre_id: int, min_ratings: int = Query(3, ge=1)):
+    key = (genre_id, min_ratings)
+    rows = cached_top(key)
+    if rows is not None:
+        return rows
+    if db.fetch_one("SELECT 1 FROM genre WHERE genre_id = %s", (genre_id,)) is None:
+        return []  # not worth ranking or remembering
+    if not top_compute_lock.acquire(timeout=TOP_WAIT):
+        raise HTTPException(503, "The server is busy. Please try again shortly.", {"Retry-After": "5"})
+    try:
+        rows = cached_top(key)  # another request may have just computed it
+        if rows is None:
+            rows = rank_genre(genre_id, min_ratings)
+            cache_top(key, rows)
+    finally:
+        top_compute_lock.release()
+    return rows
 
 
 @router.get("/games/{game_id}")

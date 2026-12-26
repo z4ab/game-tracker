@@ -17,9 +17,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db as app_db
+from app import security
 from app.config import Settings
 from app.main import create_app
 from app.migrate import migrate
+from app.routers import catalog as catalog_routes
 
 # Children first, so plain DELETEs satisfy the foreign keys.
 TABLES = ["maintenance_run", "auth_attempt", "user_session", "review", "library_entry", "user_platform", "app_user",
@@ -83,6 +85,13 @@ def db(database):
     conn = app_db.connect(database)
     yield conn
     conn.close()
+
+
+@pytest.fixture(autouse=True)
+def empty_memory():
+    """What a worker process remembers between requests."""
+    security.public_throttle.clear()
+    catalog_routes.top_cache.clear()
 
 
 @pytest.fixture(autouse=True)

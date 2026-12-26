@@ -85,7 +85,7 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 
 **Errors** always have the form `{"detail": "<message to show the user>"}`. Validation failures are 422 with the same form plus `"fields": {"<field>": "<message>"}`. Unexpected errors are 500 with a generic message and the request id; the details only go to the log.
 
-**Access.** *user* endpoints answer 401 without a valid session. Unsafe methods need a matching `Origin` (or no `Origin` and no cookie), otherwise 403. Rate-limited requests get 429 with `Retry-After`.
+**Access.** *user* endpoints answer 401 without a valid session. Unsafe methods need a matching `Origin` (or no `Origin` and no cookie), otherwise 403. Rate-limited requests get 429 with `Retry-After` (see the limits below).
 
 `User` = `{user_id, username, is_demo}`. `Release` = `{game_id, title, platform_id, platform, release_date|null}`. `Page<T>` = `{results: T[], has_next}`; `page` starts at 1 and stops at 200 (422 above that; `has_next` is false on page 200), because deep pages are slow.
 
@@ -98,7 +98,7 @@ All paths are under `/api`. Bodies are JSON. Dates are `YYYY-MM-DD`; timestamps 
 | `GET /games?q=&limit=` | anyone | picker: `[{game_id, title, year\|null}]`, in the order of `/search` with `q` |
 | `GET /search?q=&platform=&genre=&page=` | anyone | `Page<Release>`, 50 per page. Without `q`: most owned on Steam first (games with no owner count last), then title, then `game_id`. With `q`: exact title, then titles where a word starts with `q`, then other titles containing it; each group in the same order as without `q`. A word starts at the start of the title or after a space or `- ( [ / : "` |
 | `GET /upcoming?page=` | anyone | `Page<Release>`, 50 per page, undated last |
-| `GET /genres/{genre_id}/top?min_ratings=` | anyone | up to 10 `{game_id, title, average_rating, rating_count}`. `min_ratings` defaults to 3. An unknown genre gives `[]` |
+| `GET /genres/{genre_id}/top?min_ratings=` | anyone | up to 10 `{game_id, title, average_rating, rating_count}`. `min_ratings` defaults to 3. An unknown genre gives `[]`. Results are up to a minute old |
 | `GET /games/{game_id}` | anyone | `{game_id, title, year, steam_app_id, platforms:[{platform_id,name,release_date}], genres:[{genre_id,name}], developers:[name], publishers:[name], average_rating\|null, rating_count, review_count}` |
 | `GET /games/{game_id}/reviews?page=` | anyone | `Page<{user_id, username, is_sample, score\|null, body\|null, created_at}>`, 20 per page, newest first |
 | `GET /auth/me` | anyone | `{user: User\|null}` |
@@ -127,3 +127,5 @@ The demo account can edit its library and platforms. It gets 403 with a clear me
 **Logging in.** Per client address (an IPv6 /64 counts as one) in 15 minutes: 60 logins and password checks, successful or not, and within them 30 failures, 5 for one username. Also per hour: 10 registrations and 30 demo entries. These counts are in the database, so all workers share them.
 
 **Sessions.** A user keeps at most 20; a new one ends the oldest. They last `SESSION_DAYS`. The demo account's are shared by different people, so its 20 are per client address, and they last one day.
+
+**Public lists.** `/games`, `/search`, `/upcoming` and `/genres/{genre_id}/top` share one allowance per client address: 120 requests at once, refilled at 2 a second. It is kept in memory, so each worker process counts by itself, and at most 10,000 addresses are remembered. Each worker also keeps up to 256 top-rated results for 60 seconds and computes one at a time (503 after waiting 10 seconds).
