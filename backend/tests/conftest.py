@@ -102,10 +102,16 @@ def settings(database):
     return replace(database)
 
 
+def browser(app, address="203.0.113.1"):
+    """A client that behaves like a browser on the site: https, so that Secure cookies
+    are sent back, and with an Origin header."""
+    return TestClient(app, base_url="https://testserver", client=(address, 50000),
+                      headers={"Origin": "https://testserver"})
+
+
 @pytest.fixture
 def client(settings):
-    # https, so that Secure cookies are sent back.
-    with TestClient(create_app(settings), base_url="https://testserver") as test_client:
+    with browser(create_app(settings)) as test_client:
         yield test_client
 
 
